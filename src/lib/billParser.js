@@ -31,9 +31,25 @@ export function groupTextItems(items) {
   }).filter((s) => s.trim());
 }
 
+// Opens a PDF; asks for the password when the PDF is password-protected (e.g. bank statements)
+async function openPdf(pdfjs, file) {
+  const task = pdfjs.getDocument({ data: await file.arrayBuffer() });
+  let cancelled = false;
+  task.onPassword = (update, reason) => {
+    const msg = reason === 2 ? 'Wrong password. Enter the PDF password again for ' + file.name
+      : file.name + ' is password protected. Enter the PDF password (bank statements: usually given in the bank email):';
+    const pw = window.prompt(msg);
+    if (pw === null) { cancelled = true; task.destroy(); } else update(pw);
+  };
+  try { return await task.promise; } catch (e) {
+    if (cancelled || /password/i.test(String(e && (e.name + ' ' + e.message)))) throw new Error('PDF password not entered or wrong - ' + file.name);
+    throw e;
+  }
+}
+
 async function pdfText(file, onStatus) {
   const pdfjs = await loadPdfjs();
-  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pdf = await openPdf(pdfjs, file);
   const lines = [];
   for (let p = 1; p <= Math.min(pdf.numPages, 5); p++) {
     const page = await pdf.getPage(p);
