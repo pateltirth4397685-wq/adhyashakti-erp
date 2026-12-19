@@ -131,6 +131,7 @@ export function PaymentList() {
   const { canWrite } = useMasters();
   const [range, setRange] = useDateRange('fy');
   const [form, setForm] = useState(sp.get('new') ? { party_id: sp.get('party') } : null);
+  useEffect(() => { if (sp.get('new')) setForm({ party_id: sp.get('party') }); }, [sp, dir]);
   const { data, loading, error, reload } = useQuery(() => qAll(() => supabase.from('payments')
     .select('*, parties(name), accounts(name)').eq('direction', dir).gte('pay_date', range.from).lte('pay_date', range.to)
     .order('pay_date', { ascending: false }).order('voucher_no', { ascending: false })), [dir, range.from, range.to]);

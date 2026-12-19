@@ -9,7 +9,7 @@ const NAV = [
     ['/docs/quotation', '📝', 'Quotations'], ['/docs/delivery_challan', '🚚', 'Delivery Challans']]],
   ['Purchase', [['/bill-upload', '⬆️', 'Upload Bill (Auto Entry)'], ['/docs/purchase', '📥', 'Purchase Bills'], ['/payments/out', '💸', 'Payment Out'], ['/docs/purchase_return', '↪️', 'Purchase Return / DN']]],
   ['Expenses', [['/expenses', '🧮', 'Expenses']]],
-  ['Cash & Bank', [['/banking', '🏦', 'Bank & Cash'], ['/bank-import', '📑', 'Bank Statement Upload'], ['/transfers', '🔁', 'Contra / Transfers']]],
+  ['Cash & Bank', [['/payments/in?new=1', '\u2795', 'Create Payment In'], ['/payments/out?new=1', '\u2796', 'Create Payment Out'], ['/banking', '🏦', 'Bank & Cash'], ['/bank-import', '📑', 'Bank Statement Upload'], ['/transfers', '🔁', 'Contra / Transfers']]],
   ['Inventory', [['/items', '📦', 'Items & Stock']]],
   ['Service', [['/service', '🛠️', 'Service Reports']]],
   ['Accounts', [['/reports', '📈', 'Reports'], ['/reports/gstr1', '🧾', 'GSTR-1 / GSTR-3B'], ['/journals', '📒', 'Journal Vouchers'], ['/accounts', '🗂️', 'Chart of Accounts'], ['/documents', '📁', 'Documents']]],
