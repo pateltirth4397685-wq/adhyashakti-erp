@@ -54,11 +54,14 @@ export default function BillUpload() {
         const g = r.party.gstin;
         const match = (g && parties.find((x) => (x.gstin || '').toUpperCase() === g))
           || (r.party.name && parties.find((x) => x.name.toLowerCase() === r.party.name.toLowerCase()));
+        // IGST on the bill = customer is in another state; never default such a bill to our own state
+        const igstBill = num(r.totals.igst) > 0 && !num(r.totals.cgst);
+        const fallbackState = igstBill ? '' : company.state_code;
         setP(match ? { mode: 'existing', party_id: match.id } : {
           mode: 'new', name: r.party.name, gstin: g, address: r.party.address, pincode: r.party.pincode,
-          state_code: r.party.state_code || company.state_code, phone: '', credit_days: 0,
+          state_code: r.party.state_code || fallbackState, phone: '', credit_days: 0,
         });
-        const pos = match?.state_code || r.party.state_code || company.state_code;
+        const pos = match?.state_code || r.party.state_code || fallbackState;
         const date = r.bill.date || todayISO();
         setB(type === 'sale'
           ? { doc_date: date, keep_no: Boolean(r.bill.no), doc_no: r.bill.no || '', ref_no: r.bill.orderNo || '', ref_date: r.bill.orderDate || '',
@@ -110,6 +113,7 @@ export default function BillUpload() {
       if (!p.name?.trim()) { toast('Party name is required', 'error'); return; }
       if (p.gstin && !GSTIN_RE.test(p.gstin.toUpperCase())) { toast('GSTIN format is not valid', 'error'); return; }
     }
+    if (!b.place_of_supply) { toast('This bill has IGST - choose the party\'s State / Place of supply first', 'error'); return; }
     if (type === 'purchase' && !b.ref_no?.trim()) { toast('Supplier bill number is required', 'error'); return; }
     const valid = lines.filter((l) => (l.item_id || l.description.trim()) && num(l.qty) > 0);
     if (!valid.length) { toast('Add at least one line', 'error'); return; }
@@ -123,7 +127,7 @@ export default function BillUpload() {
         const existing = parties.find((x) => (g && (x.gstin || '').toUpperCase() === g) || x.name.toLowerCase() === p.name.trim().toLowerCase());
         if (existing) partyId = existing.id;
         else {
-          const sc = g ? g.slice(0, 2) : p.state_code;
+          const sc = g ? g.slice(0, 2) : (p.state_code || b.place_of_supply);
           const row = await q(supabase.from('parties').insert({
             party_type: partyType, name: p.name.trim(), gstin: g || null, pan: g ? g.slice(2, 12) : null, address: p.address || null,
             pincode: p.pincode || null, phone: p.phone || null, state_code: sc, state: (STATES.find((s) => s[0] === sc) || [])[1] || null,
@@ -220,7 +224,7 @@ export default function BillUpload() {
                       <Field label="GSTIN"><input value={p.gstin || ''} maxLength={15} style={{ textTransform: 'uppercase' }} onChange={(e) => setP({ ...p, gstin: e.target.value.toUpperCase(), state_code: e.target.value.length >= 2 && /^\d{2}/.test(e.target.value) ? e.target.value.slice(0, 2) : p.state_code })} /></Field>
                       <Field label="Address" span={2}><input value={p.address || ''} onChange={(e) => setP({ ...p, address: e.target.value })} /></Field>
                       <Field label="Pincode"><input value={p.pincode || ''} onChange={(e) => setP({ ...p, pincode: e.target.value })} /></Field>
-                      <Field label="State"><select value={p.state_code} onChange={(e) => { setP({ ...p, state_code: e.target.value }); setB({ ...b, place_of_supply: e.target.value }); }}>{STATES.map(([c, nme]) => <option key={c} value={c}>{c} - {nme}</option>)}</select></Field>
+                      <Field label="State"><select value={p.state_code} onChange={(e) => { setP({ ...p, state_code: e.target.value }); setB({ ...b, place_of_supply: e.target.value }); }}><option value="">-- choose state --</option>{STATES.map(([c, nme]) => <option key={c} value={c}>{c} - {nme}</option>)}</select></Field>
                       <Field label="Phone"><input value={p.phone || ''} onChange={(e) => setP({ ...p, phone: e.target.value })} /></Field>
                       <Field label=" "><button className="btn" onClick={() => setP({ mode: 'existing', party_id: null })}>Choose existing party instead</button></Field>
                     </div>
@@ -253,7 +257,7 @@ export default function BillUpload() {
                         <option value="auto">Auto detect</option><option value="dmy">DD/MM/YYYY (Indian)</option><option value="mdy">MM/DD/YYYY (old software)</option>
                       </select>
                     </Field>
-                    <Field label="Place of supply" hint={isIgst ? 'IGST' : 'CGST + SGST'}><select value={b.place_of_supply} onChange={(e) => setB({ ...b, place_of_supply: e.target.value })}>{STATES.map(([c, nme]) => <option key={c} value={c}>{c} - {nme}</option>)}</select></Field>
+                    <Field label="Place of supply" hint={isIgst ? 'IGST' : 'CGST + SGST'}><select value={b.place_of_supply} onChange={(e) => setB({ ...b, place_of_supply: e.target.value })}><option value="">-- choose state --</option>{STATES.map(([c, nme]) => <option key={c} value={c}>{c} - {nme}</option>)}</select></Field>
                     {type === 'purchase' && <Field label="Input tax credit"><label className="check"><input type="checkbox" checked={b.itc_eligible} onChange={(e) => setB({ ...b, itc_eligible: e.target.checked })} /> ITC eligible</label></Field>}
                   </div>
                   <div className="dt-wrap">

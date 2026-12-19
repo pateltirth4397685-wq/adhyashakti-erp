@@ -121,7 +121,11 @@ export function detectDateFormat(text) {
     if (a > 12 && b <= 12) dmy++;
     if (b > 12 && a <= 12) mdy++;
   }
-  return mdy > dmy ? 'mdy' : dmy > mdy ? 'dmy' : null;
+  if (mdy > dmy) return 'mdy';
+  if (dmy > mdy) return 'dmy';
+  // Old Adhyashakti app invoices always print dates as M/D/YYYY (e.g. 4/12/2026 = 12 April)
+  if (/Des\.?\s*Date\s+Through/i.test(text) && /Packaging\s*&\s*Forwarding/i.test(text)) return 'mdy';
+  return null;
 }
 function makeDateParser(fmt) {
   return (s) => {

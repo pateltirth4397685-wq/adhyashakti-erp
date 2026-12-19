@@ -17,17 +17,22 @@ export default function DocList() {
   const [range, setRange] = useDateRange('fy');
   const [status, setStatus] = useState('all');
   const [view, setView] = useState('list');
+  const [sortBy, setSortBy] = useState(() => { try { return localStorage.getItem('aat_doc_sort') || 'no_asc'; } catch { return 'no_asc'; } });
+  const changeSort = (v) => { setSortBy(v); try { localStorage.setItem('aat_doc_sort', v); } catch { /* ignore */ } };
   const { data, loading, error, reload } = useQuery(() => qAll(() => supabase.from('invoices')
     .select('id, doc_no, doc_date, due_date, ref_no, taxable_total, cgst_total, sgst_total, igst_total, grand_total, paid_amount, status, parties(name, gstin)')
     .eq('doc_type', type).gte('doc_date', range.from).lte('doc_date', range.to)
     .order('doc_date', { ascending: false }).order('doc_no', { ascending: false })), [type, range.from, range.to]);
   const today = todayISO();
+  const noCmp = (a, b) => String(a.doc_no || '').localeCompare(String(b.doc_no || ''), 'en', { numeric: true, sensitivity: 'base' });
+  const dateCmp = (a, b) => (a.doc_date < b.doc_date ? -1 : a.doc_date > b.doc_date ? 1 : noCmp(a, b));
+  const sorters = { no_asc: noCmp, no_desc: (a, b) => noCmp(b, a), date_asc: dateCmp, date_desc: (a, b) => dateCmp(b, a) };
   const rows = (data || []).filter((r) => {
     if (status === 'all') return true;
     if (status === 'pending') return ['open', 'partial'].includes(r.status);
     if (status === 'overdue') return ['open', 'partial'].includes(r.status) && r.due_date && r.due_date < today;
     return r.status === status;
-  });
+  }).sort(sorters[sortBy] || noCmp);
   const money = meta?.accounting;
   const months = useMemo(() => {
     const m = {};
@@ -39,7 +44,7 @@ export default function DocList() {
       x.count += 1; x.taxable += num(r.taxable_total); x.gst += num(r.cgst_total) + num(r.sgst_total) + num(r.igst_total);
       x.total += num(r.grand_total); x.paid += num(r.paid_amount);
     }
-    return Object.values(m).sort((a, b) => (a.month < b.month ? 1 : -1));
+    return Object.values(m).sort((a, b) => (a.month < b.month ? -1 : 1));
   }, [data]);
   if (!meta) return <div className="error-box">Unknown document type</div>;
   const monthLabel = (k) => new Date(k + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -71,6 +76,12 @@ export default function DocList() {
           {type === 'quotation' && <><option value="sent">Sent</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option><option value="converted">Converted</option></>}
           {type === 'delivery_challan' && <><option value="open">Open</option><option value="delivered">Delivered</option><option value="converted">Invoiced</option></>}
           <option value="cancelled">Cancelled</option>
+        </select>
+        <select value={sortBy} onChange={(e) => changeSort(e.target.value)} title="Sort bills">
+          <option value="no_asc">Number: 001 to 999</option>
+          <option value="no_desc">Number: 999 to 001</option>
+          <option value="date_asc">Date: old to new</option>
+          <option value="date_desc">Date: new to old</option>
         </select>
         {isAdmin && cancelledCount > 0 && <button className="btn danger" onClick={delAll}>🗑 Delete cancelled ({cancelledCount})</button>}
         {canWrite && ['sale', 'purchase'].includes(type) && <Link className="btn" to={`/bill-upload?type=${type}`}>⬆ Upload bill (auto entry)</Link>}
