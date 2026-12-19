@@ -227,7 +227,7 @@ export default function BankImport() {
   const [tab, setTab] = useState(sp.get('tab') || 'bulk');
   const [account, setAccount] = useState(sp.get('account') || cashBank.find((a) => a.subtype === 'bank')?.id || null);
   const [key, setKey] = useState(0);
-  const flow = sp.get('flow') || 'all';
+  const flow = sp.get('flow') || 'in';
   return (
     <div>
       <PageHeader title="Bank Statement Upload → Payment In / Payment Out"

@@ -2,6 +2,7 @@
 // Expense / Contra entries in one go. Suggestions only pre-fill a row; nothing is
 // posted until the user ticks the rows and confirms.
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { friendlyError, qAll, rpc, useQuery } from '../lib/api';
 import { suggestFor } from '../lib/bankParser';
@@ -20,7 +21,21 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
   const { parties, accounts, categories, canWrite } = useMasters();
   const toast = useToast();
   const confirm = useConfirm();
-  const [flow, setFlow] = useState(initialFlow);
+  const [flow, setFlow] = useState(initialFlow === 'all' ? 'in' : initialFlow);
+  const posted = useQuery(async () => {
+    if (!account || flow !== 'done') return null;
+    const [pays, exps, trs] = await Promise.all([
+      qAll(() => supabase.from('payments').select('id, voucher_no, direction, pay_date, amount, status, reference_no, parties(name)').eq('account_id', account).not('bank_line_id', 'is', null).order('pay_date', { ascending: false })),
+      qAll(() => supabase.from('expenses').select('id, voucher_no, exp_date, total, status, paid_to, account_id, settled_account_id').not('bank_line_id', 'is', null).order('exp_date', { ascending: false })),
+      qAll(() => supabase.from('transfers').select('id, voucher_no, tr_date, amount, status, from_account_id, to_account_id').not('bank_line_id', 'is', null).order('tr_date', { ascending: false })),
+    ]);
+    const out = [
+      ...pays.map((p) => ({ id: 'p' + p.id, date: p.pay_date, no: p.voucher_no, type: p.direction === 'in' ? 'Payment In' : 'Payment Out', who: p.parties?.name || '', inAmt: p.direction === 'in' ? p.amount : 0, outAmt: p.direction === 'out' ? p.amount : 0, status: p.status, link: '/payments/' + p.direction + '/' + p.id })),
+      ...exps.filter((e) => e.account_id === account || e.settled_account_id === account).map((e) => ({ id: 'e' + e.id, date: e.exp_date, no: e.voucher_no, type: 'Expense', who: e.paid_to || '', inAmt: 0, outAmt: e.total, status: e.status, link: '/expenses' })),
+      ...trs.filter((t) => t.from_account_id === account || t.to_account_id === account).map((t) => ({ id: 't' + t.id, date: t.tr_date, no: t.voucher_no, type: 'Contra', who: '', inAmt: t.to_account_id === account ? t.amount : 0, outAmt: t.from_account_id === account ? t.amount : 0, status: t.status, link: '/transfers' })),
+    ];
+    return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  }, [account, flow]);
   const [rows, setRows] = useState({});
   const [results, setResults] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -64,7 +79,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
-  const lines = useMemo(() => (data?.lines || []).filter((l) => flow === 'all' || (flow === 'in' ? num(l.credit) > 0 : num(l.debit) > 0)), [data, flow]);
+  const lines = useMemo(() => (flow === 'done' ? [] : data?.lines || []).filter((l) => flow === 'all' || (flow === 'in' ? num(l.credit) > 0 : num(l.debit) > 0)), [data, flow]);
   const upd = (id, patch) => setRows((s) => ({ ...s, [id]: { ...s[id], ...patch } }));
   const valid = isValid;
   const selected = lines.filter((l) => rows[l.id]?.sel);
@@ -113,7 +128,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         {canWrite && <button className="btn" onClick={() => setNewParty('toolbar')}>+ New party</button>}
         <button className="btn" onClick={reload}>↻ Refresh</button>
       </div>
-      <Tabs tabs={[['all', 'All lines'], ['in', 'Money in → Payment In'], ['out', 'Money out → Payment Out / Expense']]} value={flow} onChange={setFlow} />
+      <Tabs tabs={[['in', 'Step 1: Payment In (money received)'], ['out', 'Step 2: Payment Out (money paid)'], ['all', 'All lines'], ['done', 'View posted entries']]} value={flow} onChange={setFlow} />
       {!account && <div className="empty">Select a bank account.</div>}
       <ErrorBox error={error} onRetry={reload} />
       {loading && account && <Loading />}
@@ -124,7 +139,24 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
           <button className="btn tiny" style={{ marginLeft: 10 }} onClick={() => setResults(null)}>Close</button>
         </div>
       )}
-      {data && lines.length === 0 && <div className="empty">🎉 No pending statement lines{flow !== 'all' ? ' in this view' : ''}. Upload a statement in “1. Upload statement”.</div>}
+      {flow === 'done' && account && (
+        <div className="card">
+          <div className="card-head"><h3>Entries created from bank statement</h3><button className="btn small" onClick={posted.reload}>Refresh</button></div>
+          <ErrorBox error={posted.error} onRetry={posted.reload} />
+          {posted.loading ? <Loading /> : (posted.data || []).length === 0 ? <div className="empty">No entries created from the bank statement yet.</div> : (
+            <div className="dt-wrap"><table className="table">
+              <thead><tr><th>Date</th><th>Voucher</th><th>Type</th><th>Party / paid to</th><th className="r">In</th><th className="r">Out</th><th>Status</th><th /></tr></thead>
+              <tbody>{posted.data.map((r) => (
+                <tr key={r.id} className={r.status === 'cancelled' ? 'cancelled' : ''}>
+                  <td>{fmtDate(r.date)}</td><td>{r.no}</td><td>{r.type}</td><td>{r.who}</td>
+                  <td className="r pos">{r.inAmt ? inr(r.inAmt) : ''}</td><td className="r neg">{r.outAmt ? inr(r.outAmt) : ''}</td>
+                  <td><Badge status={r.status} /></td><td><Link className="btn tiny" to={r.link}>View</Link></td>
+                </tr>))}</tbody>
+            </table></div>
+          )}
+        </div>
+      )}
+      {flow !== 'done' && data && lines.length === 0 && <div className="empty">🎉 No pending statement lines{flow !== 'all' ? ' in this view' : ''}. Upload a statement in “1. Upload statement”.</div>}
       {data && lines.length > 0 && (
         <div className="card">
           <div className="card-head">
