@@ -24,6 +24,9 @@ export default function DocForm() {
   const [newParty, setNewParty] = useState(false);
   const [stock, setStock] = useState({});
   const [partyDocs, setPartyDocs] = useState([]);
+  const [docNo, setDocNo] = useState('');
+  const [autoNo, setAutoNo] = useState('');
+  const [noTouched, setNoTouched] = useState(false);
   const [h, setH] = useState({
     doc_date: todayISO(), due_date: '', party_id: sp.get('party') || null, place_of_supply: company.state_code, ref_no: '', ref_date: '',
     against_invoice_id: null, quotation_id: null, challan_id: null, itc_eligible: true, other_charges: 0, auto_round: true, round_off: 0,
@@ -87,6 +90,16 @@ export default function DocForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [h.party_id]);
 
+  // sale invoice number: suggested next number, can be typed/changed by the user
+  useEffect(() => {
+    if (id || type !== 'sale') return;
+    rpc('preview_voucher_no', { p_kind: 'sale', p_date: h.doc_date }).then((v) => {
+      setAutoNo(v || '');
+      if (!noTouched) setDocNo(v || '');
+    }).catch(() => setAutoNo(''));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [h.doc_date, type, id]);
+
   const isIgst = h.place_of_supply !== company.state_code;
   const calc = useMemo(() => {
     const ls = lines.map((l) => ({ ...l, ...calcLine(l, isIgst) }));
@@ -114,6 +127,8 @@ export default function DocForm() {
     const valid = lines.filter((l) => (l.item_id || l.description.trim()) && num(l.qty) > 0);
     if (!valid.length) { toast('Add at least one line with item/description and quantity', 'error'); return; }
     if (type === 'purchase' && !h.ref_no.trim()) { toast('Enter the supplier bill number', 'error'); return; }
+    const myNo = (!id && type === 'sale') ? docNo.trim().toUpperCase() : '';
+    if (!id && type === 'sale' && !myNo) { toast('Enter the invoice number', 'error'); return; }
     setBusy(true);
     const payload = {
       ...(id ? { id } : { client_request_id: reqId.current }), doc_type: type, doc_date: h.doc_date,
@@ -125,7 +140,9 @@ export default function DocForm() {
       lines: valid.map((l) => ({ item_id: l.item_id, description: l.description, hsn: l.hsn, qty: num(l.qty), unit: l.unit, rate: num(l.rate), discount_pct: num(l.discount_pct), gst_rate: num(l.gst_rate) })),
     };
     try {
-      const res = await rpc('save_invoice', { p: payload });
+      const res = (myNo && myNo !== autoNo)
+        ? await rpc('save_invoice_with_number', { p: { ...payload, doc_no: myNo } })
+        : await rpc('save_invoice', { p: payload });
       if (files.length) {
         try { await uploadFiles(files, { category: meta.docCategory, entityType: 'invoice', entityId: res.id, partyId: h.party_id }); }
         catch (e) { toast('Saved, but file upload failed: ' + friendlyError(e), 'error'); }
@@ -138,7 +155,7 @@ export default function DocForm() {
 
   return (
     <div>
-      <PageHeader title={`${id ? 'Edit' : 'New'} ${meta.label}`} sub={id ? 'Saving will re-post ledger, GST and stock entries' : 'Number is assigned automatically on save'}>
+      <PageHeader title={`${id ? 'Edit' : 'New'} ${meta.label}`} sub={id ? 'Saving will re-post ledger, GST and stock entries' : (type === 'sale' ? 'Type the invoice number (or keep the suggested one)' : 'Number is assigned automatically on save')}>
         <button className="btn" onClick={() => nav(-1)}>Cancel</button>
         <button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : `Save ${meta.label}`}</button>
       </PageHeader>
@@ -154,6 +171,8 @@ export default function DocForm() {
             </div>
             {party && <div className="field-hint">{[party.gstin && 'GSTIN ' + party.gstin, party.city, party.phone].filter(Boolean).join(' • ')}</div>}
           </Field>
+          {!id && type === 'sale' && <Field label="Invoice No." required hint={autoNo && docNo.trim().toUpperCase() !== autoNo ? 'Your own number' : 'Suggested next number - you can change it'}>
+            <input value={docNo} maxLength={40} style={{ textTransform: 'uppercase' }} placeholder="AAT/INV/2026/001" onChange={(e) => { setNoTouched(true); setDocNo(e.target.value.toUpperCase()); }} /></Field>}
           <Field label="Date" required><input type="date" value={h.doc_date} onChange={(e) => set('doc_date', e.target.value)} /></Field>
           {['sale', 'purchase'].includes(type) && <Field label="Due date"><input type="date" value={h.due_date || ''} onChange={(e) => set('due_date', e.target.value)} /></Field>}
           {type === 'quotation' && <Field label="Valid till"><input type="date" value={h.due_date || ''} onChange={(e) => set('due_date', e.target.value)} /></Field>}
