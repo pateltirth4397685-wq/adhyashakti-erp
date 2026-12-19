@@ -1,0 +1,17 @@
+# Render Blueprint — Adhyashakti ERP (static site)
+services:
+  - type: web
+    name: adhyashakti-erp
+    runtime: static
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./dist
+    pullRequestPreviewsEnabled: false
+    envVars:
+      - key: VITE_SUPABASE_URL
+        value: https://aqzjdwjebqpfgomjezqn.supabase.co
+      - key: VITE_SUPABASE_ANON_KEY
+        value: sb_publishable_hzUdlPAcRqmGxg6T-NTMug_lvBTH3Ll
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
