@@ -319,6 +319,7 @@ export function suggestFor(line, ctx) {
   const fuel = /PETROL|FUEL|HPCL|BPCL|IOCL|INDIAN OIL|DIESEL|\bCNG\b|FILLING|SERVICE STATION/.test(d);
   if (fuel && !isCredit) out.push({ kind: 'expense', category: 'Petrol', score: 58, label: 'Fuel expense' });
   // debit-card / POS / online card purchase (e.g. "PRCR/SHOP NAME/CITY") = direct expense
-  if (!fuel && !isCredit && /^(PRCR|PCD|POS|VPS|VIN|ECOM|MPS)\b|\bPOS\s|DEBIT CARD PUR|CARD PURCHASE/.test(d)) out.push({ kind: 'expense', category: 'Other Expenses', score: 52, label: 'Card purchase expense' });
+  // every UPI / debit-card / POS payment out of the bank = direct expense (fuel ones go to Petrol)
+  if (!fuel && !isCredit && /^(PRCR|PCD|POS|VPS|VIN|ECOM|MPS|UPI)\b|\bUPI\b|\bPOS\s|DEBIT CARD|CARD PUR/.test(d)) out.push({ kind: 'expense', category: 'Other Expenses', score: 57, label: 'UPI / card payment expense' });
   return out.sort((a, b) => b.score - a.score).slice(0, 6);
 }
