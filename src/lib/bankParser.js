@@ -37,33 +37,67 @@ async function openPdf(pdfjs, file) {
   }
 }
 
+// PDF statements: put every word under the header column it sits below (empty Debit / Credit cells
+// would otherwise shift amounts into the wrong column), on every page.
+export function alignPdfPages(pages) {
+  const toLines = (items) => {
+    const lines = [];
+    for (const it of [...items].sort((a, b) => b.y - a.y || a.x - b.x)) {
+      const line = lines.find((l) => Math.abs(l.y - it.y) <= 3);
+      if (line) line.items.push(it); else lines.push({ y: it.y, items: [it] });
+    }
+    lines.forEach((l) => l.items.sort((a, b) => a.x - b.x));
+    return lines;
+  };
+  const cellsOf = (l) => {
+    const cells = []; let last = null;
+    for (const it of l.items) {
+      if (last && it.x - (last.x + last.w) < 4) { const c = cells[cells.length - 1]; c.s += ' ' + it.s; c.x2 = it.x + it.w; }
+      else cells.push({ s: it.s, x1: it.x, x2: it.x + it.w });
+      last = it;
+    }
+    return cells;
+  };
+  const isHead = (t) => /date/i.test(t) && /(debit|withdrawal|dr\b)/i.test(t) && /(credit|deposit|cr\b)/i.test(t);
+  const pageLines = pages.map(toLines);
+  let head = null;
+  for (const lines of pageLines) { for (const l of lines) { const c = cellsOf(l); if (isHead(c.map((x) => x.s).join(' | '))) { head = c; break; } } if (head) break; }
+  if (!head) return pageLines.flatMap((lines) => lines.map((l) => cellsOf(l).map((c) => c.s)));
+  const isNum = (s) => /^[-(]?[\d,]+\.\d{1,2}\)?\s*(cr|dr)?$/i.test(s.trim());
+  const pick = (cell) => {
+    // amounts are right-aligned: match them by right edge; text by left edge
+    let best = 0; let bd = Infinity;
+    head.forEach((h, i) => {
+      const d = isNum(cell.s) ? Math.abs(cell.x2 - h.x2) : (cell.x1 >= h.x1 - 3 ? cell.x1 - h.x1 : (h.x1 - cell.x1) * 3);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  };
+  const headText = head.map((h) => h.s).join('|').toLowerCase();
+  const rows = [head.map((h) => h.s)];
+  for (const lines of pageLines) {
+    for (const l of lines) {
+      const cells = cellsOf(l);
+      if (cells.map((c) => c.s).join('|').toLowerCase() === headText) continue; // header repeated on next pages
+      const row = head.map(() => '');
+      for (const c of cells) { const i = pick(c); row[i] = row[i] ? row[i] + ' ' + c.s : c.s; }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 async function readPdf(file) {
   const pdfjs = await import('pdfjs-dist');
   const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const pdf = await openPdf(pdfjs, file);
-  const rows = [];
+  const pages = [];
   for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    const items = content.items.filter((i) => i.str && i.str.trim()).map((i) => ({ x: i.transform[4], y: Math.round(i.transform[5]), s: i.str.trim(), w: i.width }));
-    // group into lines by y (tolerance 3)
-    const lines = [];
-    for (const it of items.sort((a, b) => b.y - a.y || a.x - b.x)) {
-      const line = lines.find((l) => Math.abs(l.y - it.y) <= 3);
-      if (line) line.items.push(it); else lines.push({ y: it.y, items: [it] });
-    }
-    for (const l of lines) {
-      const cells = [];
-      let last = null;
-      for (const it of l.items.sort((a, b) => a.x - b.x)) {
-        if (last && it.x - (last.x + last.w) < 4) { cells[cells.length - 1] += ' ' + it.s; }
-        else cells.push(it.s);
-        last = it;
-      }
-      rows.push(cells);
-    }
+    const content = await (await pdf.getPage(p)).getTextContent();
+    pages.push(content.items.filter((i) => i.str && i.str.trim()).map((i) => ({ x: i.transform[4], y: Math.round(i.transform[5]), s: i.str.trim(), w: i.width })));
   }
+  const rows = alignPdfPages(pages);
   if (!rows.length) throw new Error('No text found in this PDF. Scanned/image PDFs cannot be read — download the Excel/CSV statement from net banking instead.');
   return rows;
 }
@@ -164,7 +198,17 @@ export function toTransactions(rows, headerIdx, map) {
   const errors = [];
   rows.slice(headerIdx + 1).forEach((r, i) => {
     const date = parseDate(r[map.date]);
-    if (!date) return; // skip non-transaction lines (totals, headers, footers)
+    if (!date) {
+      // narration that wraps onto the next line(s): add it to the previous transaction
+      const prev = out[out.length - 1];
+      const extra = map.description !== undefined ? String(r[map.description] || '').trim() : '';
+      const others = r.filter((c, ci) => ci !== map.description && String(c || '').trim() !== '').length;
+      if (prev && extra && !others && !/page|total|balance|statement|opening|closing|generated|computer/i.test(extra)) {
+        prev.description = (prev.description + ' ' + extra).trim();
+        if (!prev.utr) prev.utr = extractUtr(prev.description);
+      }
+      return; // skip non-transaction lines (totals, headers, footers)
+    }
     let debit = map.debit !== undefined ? Math.abs(parseAmount(r[map.debit])) : 0;
     let credit = map.credit !== undefined ? Math.abs(parseAmount(r[map.credit])) : 0;
     if (map.amount !== undefined && !debit && !credit) {
