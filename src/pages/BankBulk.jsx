@@ -153,12 +153,14 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
           continue;
         }
         const name = r.newParty || nameFromNarration(l.description);
-        if (!name) { noName += 1; continue; }
-        const key = name.toLowerCase();
+        // no readable name in the narration: post it anyway to one "unidentified" party (re-assign later if needed)
+        if (!name) noName += 1;
+        const finalName = name || (r.action === 'payment_in' ? 'UNIDENTIFIED BANK RECEIPT' : 'UNIDENTIFIED BANK PAYMENT');
+        const key = finalName.toLowerCase();
         let pid = made[key] || parties.find((p) => p.name.trim().toLowerCase() === key)?.id
           || parties.find((p) => partyNameScore(l.description, p.name) >= 0.75)?.id;
         if (!pid) {
-          const row = await q(supabase.from('parties').insert({ party_type: r.action === 'payment_in' ? 'customer' : 'supplier', name,
+          const row = await q(supabase.from('parties').insert({ party_type: r.action === 'payment_in' ? 'customer' : 'supplier', name: finalName,
             state_code: company.state_code, state: company.state || null, credit_days: 0 }).select().single());
           pid = row.id; created += 1;
         }
@@ -170,7 +172,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
     if (created) await reloadMasters();
     setBusy(false);
     if (created) toast(created + ' new part' + (created === 1 ? 'y' : 'ies') + ' created from bank narration');
-    if (noName) toast(noName + ' line(s) have no readable name - choose the party for them yourself', 'error');
+    if (noName) toast(noName + ' line(s) had no name in the bank narration - posted to UNIDENTIFIED BANK RECEIPT / PAYMENT', 'error');
     await post(next);
   };
 
