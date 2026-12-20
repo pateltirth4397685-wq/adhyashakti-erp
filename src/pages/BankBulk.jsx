@@ -18,7 +18,7 @@ const isValid = (r) => Boolean(r && ((['payment_in', 'payment_out'].includes(r.a
 // Party name from a bank narration, e.g. "NEFT-SBIN0001234-ASTRON ZIRCON PVT LTD-UTR123" -> "ASTRON ZIRCON PVT LTD"
 const NAR_STOP = new Set(['NEFT', 'RTGS', 'IMPS', 'UPI', 'TRF', 'TRANSFER', 'TO', 'BY', 'FROM', 'CR', 'DR', 'INB', 'MB', 'IB', 'CLG', 'CHQ', 'CHEQUE', 'BRN',
   'ACH', 'NACH', 'ECS', 'INWARD', 'OUTWARD', 'PAYMENT', 'P2A', 'P2M', 'REV', 'SENT', 'RECEIVED', 'UTR', 'REF', 'NO', 'MOB', 'NET', 'BANKING', 'FT', 'IFT', 'OTH', 'SELF',
-  'CHRGS', 'CHGS', 'CHARGES', 'GST', 'SMS', 'FEE', 'FEES', 'ATM', 'WDL', 'CASH', 'INTEREST', 'INT', 'TAX', 'TDS', 'POS', 'ECOM', 'BAL', 'MIN']);
+  'PRCR', 'PCD', 'VPS', 'VIN', 'MPS', 'CHRGS', 'CHGS', 'CHARGES', 'GST', 'SMS', 'FEE', 'FEES', 'ATM', 'WDL', 'CASH', 'INTEREST', 'INT', 'TAX', 'TDS', 'POS', 'ECOM', 'BAL', 'MIN']);
 export function nameFromNarration(desc) {
   const parts = String(desc || '').toUpperCase().split(/[\/\-:|,]+|\s{2,}/).map((t) => t.trim()).filter(Boolean);
   let best = '';
@@ -86,7 +86,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         if (top) {
           if (top.kind === 'match' && top.score >= 60) r = { ...r, action: 'match', match: top, sel: true, suggested: true };
           else if ((top.kind === 'payment_in' || top.kind === 'payment_out') && top.score >= 45) r = { ...r, action: top.kind, party_id: top.party_id, invoice_id: top.invoice_id || 'auto', sel: true, suggested: true };
-          else if (top.kind === 'expense' && top.score >= 45) r = { ...r, action: 'expense', category_id: categories.find((c) => c.name === top.category)?.id || null, paid_to: top.category === 'Bank Charges' ? 'Bank' : '', sel: true, suggested: true };
+          else if (top.kind === 'expense' && top.score >= 45) r = { ...r, action: 'expense', category_id: categories.find((c) => c.name === top.category)?.id || null, paid_to: top.category === 'Bank Charges' ? 'Bank' : (nameFromNarration(l.description) || top.category), sel: true, suggested: true };
           else if (top.kind === 'transfer') r = { ...r, action: 'transfer', other_account_id: top.other_account_id, sel: true, suggested: true };
         }
         next[l.id] = { ...r, sel: r.sel && isValid(r) };
@@ -123,6 +123,12 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         const r = next[l.id];
         if (!r || !['payment_in', 'payment_out'].includes(r.action)) { if (r && isValid(r)) next[l.id] = { ...r, sel: true }; continue; }
         if (r.party_id) { next[l.id] = { ...r, sel: true }; continue; }
+        const exp = r.action === 'payment_out' && (r.options || []).find((o) => o.kind === 'expense');
+        const expCat = exp && categories.find((c) => c.name === exp.category);
+        if (expCat) { // card / fuel / bill payments go to Expenses, not Payment Out
+          next[l.id] = { ...r, action: 'expense', category_id: expCat.id, paid_to: nameFromNarration(l.description) || exp.category, sel: true };
+          continue;
+        }
         const name = nameFromNarration(l.description);
         if (!name) { noName += 1; continue; }
         const key = name.toLowerCase();

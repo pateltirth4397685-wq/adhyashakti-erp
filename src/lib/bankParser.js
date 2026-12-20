@@ -313,9 +313,12 @@ export function suggestFor(line, ctx) {
     const cash = accounts.find((a) => a.subtype === 'cash');
     if (cash) out.push({ kind: 'transfer', other_account_id: cash.id, score: 55, label: isCredit ? 'Cash deposited into bank (contra)' : 'Cash withdrawn from bank (contra)' });
   }
-  if (/ELECTRIC|TORRENT|UGVCL|DGVCL|MGVCL|PGVCL/.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Electricity', score: 45, label: 'Electricity expense' });
-  if (/AIRTEL|JIO|VODAFONE|BSNL|\bVI\b/.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Telephone', score: 40, label: 'Telephone / Internet expense' });
-  if (/SALARY|SAL /.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Salary', score: 40, label: 'Salary expense' });
-  if (/PETROL|FUEL|HPCL|BPCL|IOCL|INDIAN OIL/.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Petrol', score: 40, label: 'Fuel expense' });
+  if (/ELECTRIC|TORRENT|UGVCL|DGVCL|MGVCL|PGVCL/.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Electricity', score: 58, label: 'Electricity expense' });
+  if (/AIRTEL|JIO|VODAFONE|BSNL|\bVI\b/.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Telephone', score: 56, label: 'Telephone / Internet expense' });
+  if (/SALARY|SAL /.test(d) && !isCredit) out.push({ kind: 'expense', category: 'Salary', score: 56, label: 'Salary expense' });
+  const fuel = /PETROL|FUEL|HPCL|BPCL|IOCL|INDIAN OIL|DIESEL|\bCNG\b|FILLING|SERVICE STATION/.test(d);
+  if (fuel && !isCredit) out.push({ kind: 'expense', category: 'Petrol', score: 58, label: 'Fuel expense' });
+  // debit-card / POS / online card purchase (e.g. "PRCR/SHOP NAME/CITY") = direct expense
+  if (!fuel && !isCredit && /^(PRCR|PCD|POS|VPS|VIN|ECOM|MPS)\b|\bPOS\s|DEBIT CARD PUR|CARD PURCHASE/.test(d)) out.push({ kind: 'expense', category: 'Other Expenses', score: 52, label: 'Card purchase expense' });
   return out.sort((a, b) => b.score - a.score).slice(0, 6);
 }
