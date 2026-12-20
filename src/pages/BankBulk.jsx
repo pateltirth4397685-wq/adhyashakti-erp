@@ -49,9 +49,8 @@ function planDebit(l, options, parties, categories) {
   if (bill) return { action: 'expense', category_id: catId(bill.category), paid_to: bill.category === 'Bank Charges' ? 'Bank' : (name || bill.category) };
   const known = parties.map((p) => ({ p, s: partyNameScore(l.description, p.name) })).filter((x) => x.s >= 0.6).sort((a, b) => b.s - a.s)[0];
   if (known) return { action: 'payment_out', party_id: known.p.id };
-  if (name && COMPANY_RE.test(name)) return { action: 'payment_out', party_id: null, newParty: name };
-  if (num(l.debit) <= EXPENSE_LIMIT) return { action: 'expense', category_id: catId('Other Expenses'), paid_to: name || 'Bank payment' };
-  return { action: 'expense', category_id: null, paid_to: name || '' };
+  // not one of your parties -> straight to expense, no questions (any amount)
+  return { action: 'expense', category_id: catId('Other Expenses'), paid_to: name || 'Bank payment' };
 }
 
 const LABEL = { payment_in: 'Payment In', payment_out: 'Purchase bill payment', expense: 'Expense', transfer: 'Contra', match: 'Match', ignore: 'Ignore' };
@@ -148,6 +147,11 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         const r = next[l.id];
         if (!r || !['payment_in', 'payment_out'].includes(r.action)) { if (r && isValid(r)) next[l.id] = { ...r, sel: true }; continue; }
         if (r.party_id) { next[l.id] = { ...r, sel: true }; continue; }
+        if (r.action === 'payment_out') { // money paid to someone who is not a party -> expense
+          const oc = categories.find((c) => c.name === 'Other Expenses');
+          if (oc) next[l.id] = { ...r, action: 'expense', category_id: oc.id, paid_to: nameFromNarration(l.description) || 'Bank payment', sel: true };
+          continue;
+        }
         const name = r.newParty || nameFromNarration(l.description);
         if (!name) { noName += 1; continue; }
         const key = name.toLowerCase();
