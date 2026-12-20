@@ -4,8 +4,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
-import { friendlyError, qAll, rpc, useQuery } from '../lib/api';
-import { suggestFor } from '../lib/bankParser';
+import { friendlyError, q, qAll, rpc, useQuery } from '../lib/api';
+import { partyNameScore, suggestFor } from '../lib/bankParser';
 import { fmtDate, inr, num } from '../lib/format';
 import { Badge, ErrorBox, Field, Loading, Tabs, useConfirm, useToast } from '../components/ui';
 import { AccountSelect, PartySelect, useMasters } from '../components/Masters';
@@ -15,10 +15,27 @@ const ACTIONS_IN = [['payment_in', 'Payment In (receipt)'], ['transfer', 'Contra
 const ACTIONS_OUT = [['payment_out', 'Payment Out'], ['expense', 'Expense'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
 const isValid = (r) => Boolean(r && ((['payment_in', 'payment_out'].includes(r.action) && r.party_id) || (r.action === 'expense' && r.category_id)
   || (r.action === 'transfer' && r.other_account_id) || (r.action === 'match' && r.match) || r.action === 'ignore'));
+// Party name from a bank narration, e.g. "NEFT-SBIN0001234-ASTRON ZIRCON PVT LTD-UTR123" -> "ASTRON ZIRCON PVT LTD"
+const NAR_STOP = new Set(['NEFT', 'RTGS', 'IMPS', 'UPI', 'TRF', 'TRANSFER', 'TO', 'BY', 'FROM', 'CR', 'DR', 'INB', 'MB', 'IB', 'CLG', 'CHQ', 'CHEQUE', 'BRN',
+  'ACH', 'NACH', 'ECS', 'INWARD', 'OUTWARD', 'PAYMENT', 'P2A', 'P2M', 'REV', 'SENT', 'RECEIVED', 'UTR', 'REF', 'NO', 'MOB', 'NET', 'BANKING', 'FT', 'IFT', 'OTH', 'SELF',
+  'CHRGS', 'CHGS', 'CHARGES', 'GST', 'SMS', 'FEE', 'FEES', 'ATM', 'WDL', 'CASH', 'INTEREST', 'INT', 'TAX', 'TDS', 'POS', 'ECOM', 'BAL', 'MIN']);
+export function nameFromNarration(desc) {
+  const parts = String(desc || '').toUpperCase().split(/[\/\-:|,]+|\s{2,}/).map((t) => t.trim()).filter(Boolean);
+  let best = '';
+  for (const t of parts) {
+    if (t.includes('@') || /^[A-Z]{4}0[A-Z0-9]{6}$/.test(t)) continue;
+    const w = t.replace(/[^A-Z0-9&. ]/g, ' ').split(/\s+/).filter((x) => x && !NAR_STOP.has(x) && !/\d{3,}/.test(x));
+    const name = w.join(' ').trim();
+    if ((name.match(/[A-Z]/g) || []).length < 3) continue;
+    if (name.length > best.length) best = name;
+  }
+  return best.slice(0, 60);
+}
+
 const LABEL = { payment_in: 'Payment In', payment_out: 'Payment Out', expense: 'Expense', transfer: 'Contra', match: 'Match', ignore: 'Ignore' };
 
 export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
-  const { parties, accounts, categories, canWrite } = useMasters();
+  const { parties, accounts, categories, canWrite, company, reload: reloadMasters } = useMasters();
   const toast = useToast();
   const confirm = useConfirm();
   const [flow, setFlow] = useState(initialFlow === 'all' ? 'in' : initialFlow);
@@ -95,16 +112,53 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
     return out;
   }, [ready, rows]);
 
-  const post = async () => {
-    if (!ready.length) { toast('Tick at least one complete row', 'error'); return; }
-    const notReady = selected.length - ready.length;
-    const text = Object.entries(summary).map(([a, v]) => `• ${LABEL[a]}: ${v.n} line(s), ₹ ${inr(v.amt)}`).join('\n');
-    if (!(await confirm({ title: 'Post bank entries?', confirmText: `Post ${ready.length} entries`,
-      message: `${text}${notReady ? `\n\n${notReady} ticked row(s) are incomplete and will be skipped.` : ''}\n\nEach entry updates the party ledger, invoice balance and bank balance. Posted entries can be cancelled later (reversal).` }))) return;
+  // One click: find / create the party from each narration, tick every complete row and post
+  const autoEntry = async () => {
+    setBusy(true);
+    const next = { ...rows };
+    const made = {};
+    let created = 0; let noName = 0;
+    try {
+      for (const l of lines) {
+        const r = next[l.id];
+        if (!r || !['payment_in', 'payment_out'].includes(r.action)) { if (r && isValid(r)) next[l.id] = { ...r, sel: true }; continue; }
+        if (r.party_id) { next[l.id] = { ...r, sel: true }; continue; }
+        const name = nameFromNarration(l.description);
+        if (!name) { noName += 1; continue; }
+        const key = name.toLowerCase();
+        let pid = made[key] || parties.find((p) => p.name.trim().toLowerCase() === key)?.id
+          || parties.find((p) => partyNameScore(l.description, p.name) >= 0.75)?.id;
+        if (!pid) {
+          const row = await q(supabase.from('parties').insert({ party_type: r.action === 'payment_in' ? 'customer' : 'supplier', name,
+            state_code: company.state_code, state: company.state || null, credit_days: 0 }).select().single());
+          pid = row.id; created += 1;
+        }
+        made[key] = pid;
+        next[l.id] = { ...r, party_id: pid, invoice_id: 'auto', sel: true };
+      }
+    } catch (e) { toast(friendlyError(e), 'error'); setBusy(false); return; }
+    setRows(next);
+    if (created) await reloadMasters();
+    setBusy(false);
+    if (created) toast(created + ' new part' + (created === 1 ? 'y' : 'ies') + ' created from bank narration');
+    if (noName) toast(noName + ' line(s) have no readable name - choose the party for them yourself', 'error');
+    await post(next);
+  };
+
+  const post = async (rs = rows) => {
+    const sel = lines.filter((l) => rs[l.id]?.sel);
+    const ok = sel.filter((l) => valid(rs[l.id]));
+    if (!ok.length) { toast('Tick at least one complete row', 'error'); return; }
+    const sum = {};
+    for (const l of ok) { const a = rs[l.id].action; sum[a] = sum[a] || { n: 0, amt: 0 }; sum[a].n += 1; sum[a].amt += num(l.credit) || num(l.debit); }
+    const notReady = sel.length - ok.length;
+    const text = Object.entries(sum).map(([a, v]) => '- ' + LABEL[a] + ': ' + v.n + ' line(s), Rs ' + inr(v.amt)).join('\n');
+    if (!(await confirm({ title: 'Post bank entries?', confirmText: 'Post ' + ok.length + ' entries',
+      message: text + (notReady ? '\n\n' + notReady + ' ticked row(s) are incomplete and will be skipped.' : '') + '\n\nEach entry updates the party ledger, invoice balance and bank balance. Posted entries can be cancelled later (reversal).' }))) return;
     setBusy(true);
     try {
-      const items = ready.map((l) => {
-        const r = rows[l.id];
+      const items = ok.map((l) => {
+        const r = rs[l.id];
         return { line_id: l.id, action: r.action, party_id: r.party_id,
           invoice_id: r.invoice_id && !['auto', 'none'].includes(r.invoice_id) ? r.invoice_id : null, auto_allocate: r.invoice_id === 'auto',
           category_id: r.category_id, paid_to: r.paid_to || null, other_account_id: r.other_account_id,
@@ -112,11 +166,12 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
       });
       const res = await rpc('post_bank_lines', { p: { items } });
       setResults(res);
-      toast(`${res.posted} entr${res.posted === 1 ? 'y' : 'ies'} posted${res.failed ? `, ${res.failed} need attention` : ''}`, res.failed ? 'error' : 'success');
+      toast(res.posted + ' entr' + (res.posted === 1 ? 'y' : 'ies') + ' posted' + (res.failed ? ', ' + res.failed + ' need attention' : ''), res.failed ? 'error' : 'success');
       reload();
     } catch (e) { toast(friendlyError(e), 'error'); }
     setBusy(false);
   };
+
 
   const failedMsg = Object.fromEntries((results?.results || []).filter((r) => !r.ok).map((r) => [r.line_id, r.message]));
   const selectAll = (on) => setRows((s) => { const n = { ...s }; lines.forEach((l) => { n[l.id] = { ...n[l.id], sel: on && valid(n[l.id]) }; }); return n; });
@@ -165,7 +220,8 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
               <button className="btn small" onClick={() => selectAll(false)}>Untick all</button>
               <span className="muted">{lines.length} pending line(s) • rows marked <Badge status="sent">suggested</Badge> were pre-filled — please check them</span>
             </div>
-            {canWrite && <button className="btn primary" disabled={busy || !ready.length} onClick={post}>{busy ? 'Posting…' : `✔ Post ${ready.length} selected`}</button>}
+            {canWrite && <button className="btn primary" disabled={busy} onClick={autoEntry} title="Creates missing parties from the bank narration, ticks every row and posts">{busy ? 'Working...' : (flow === 'out' ? 'Auto entry: all Payment Out' : flow === 'in' ? 'Auto entry: all Payment In' : 'Auto entry: all lines')}</button>}
+            {canWrite && <button className="btn primary" disabled={busy || !ready.length} onClick={() => post()}>{busy ? 'Posting…' : `✔ Post ${ready.length} selected`}</button>}
           </div>
           <div className="dt-wrap">
             <table className="table lines bulk">
