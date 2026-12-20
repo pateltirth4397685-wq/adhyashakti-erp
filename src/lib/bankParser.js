@@ -64,12 +64,20 @@ export function alignPdfPages(pages) {
   for (const lines of pageLines) { for (const l of lines) { const c = cellsOf(l); if (isHead(c.map((x) => x.s).join(' | '))) { head = c; break; } } if (head) break; }
   if (!head) return pageLines.flatMap((lines) => lines.map((l) => cellsOf(l).map((c) => c.s)));
   const isNum = (s) => /^[-(]?[\d,]+\.\d{1,2}\)?\s*(cr|dr)?$/i.test(s.trim());
+  // each column owns the space up to half-way to its neighbour headings
+  const spans = head.map((h, i) => [i === 0 ? -1e9 : (head[i - 1].x2 + h.x1) / 2, i === head.length - 1 ? 1e9 : (h.x2 + head[i + 1].x1) / 2]);
   const pick = (cell) => {
-    // amounts are right-aligned: match them by right edge; text by left edge
     let best = 0; let bd = Infinity;
-    head.forEach((h, i) => {
-      const d = isNum(cell.s) ? Math.abs(cell.x2 - h.x2) : (cell.x1 >= h.x1 - 3 ? cell.x1 - h.x1 : (h.x1 - cell.x1) * 3);
-      if (d < bd) { bd = d; best = i; }
+    if (isNum(cell.s)) { // amounts are right-aligned: match them by right edge
+      head.forEach((h, i) => { const d = Math.abs(cell.x2 - h.x2); if (d < bd) { bd = d; best = i; } });
+      return best;
+    }
+    // text: the column it overlaps most (headings may be centred over the column)
+    let bo = -1;
+    spans.forEach(([l, r], i) => {
+      const o = Math.min(cell.x2, r) - Math.max(cell.x1, l);
+      const d = Math.abs((cell.x1 + cell.x2) / 2 - (head[i].x1 + head[i].x2) / 2);
+      if (o > bo + 0.5 || (Math.abs(o - bo) <= 0.5 && d < bd)) { bo = o; bd = d; best = i; }
     });
     return best;
   };
@@ -220,7 +228,11 @@ export function toTransactions(rows, headerIdx, map) {
       else if (amt < 0) debit = -amt; else credit = amt;
     }
     if (!debit && !credit) { errors.push(`Row ${headerIdx + i + 2}: no amount`); return; }
-    const description = map.description !== undefined ? r[map.description] : '';
+    let description = map.description !== undefined ? String(r[map.description] || '').trim() : '';
+    if (!description) { // narration printed in the date column (e.g. "13-04-2026 NEFT-...")
+      const m = String(r[map.date] || '').match(/^\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[\/\-. ]\d{1,2}[\/\-. ]\d{2,4}|\d{1,2}[\/\-. ]?[A-Za-z]{3}[A-Za-z]*[\/\-. ,]*\d{2,4})\s+(.*\S)/);
+      if (m && /[A-Za-z]{3}/.test(m[2])) description = m[2];
+    }
     const reference = map.reference !== undefined ? r[map.reference] : '';
     out.push({
       txn_date: date,
