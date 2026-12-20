@@ -12,7 +12,7 @@ import { AccountSelect, PartySelect, useMasters } from '../components/Masters';
 import { PartyForm } from './Parties';
 
 const ACTIONS_IN = [['payment_in', 'Payment In (receipt)'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
-const ACTIONS_OUT = [['payment_out', 'Payment Out'], ['expense', 'Expense'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
+const ACTIONS_OUT = [['expense', 'Expense'], ['payment_out', 'Purchase bill payment (company)'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
 const isValid = (r) => Boolean(r && ((['payment_in', 'payment_out'].includes(r.action) && r.party_id) || (r.action === 'expense' && r.category_id)
   || (r.action === 'transfer' && r.other_account_id) || (r.action === 'match' && r.match) || r.action === 'ignore'));
 // Party name from a bank narration, e.g. "NEFT-SBIN0001234-ASTRON ZIRCON PVT LTD-UTR123" -> "ASTRON ZIRCON PVT LTD"
@@ -32,7 +32,29 @@ export function nameFromNarration(desc) {
   return best.slice(0, 60);
 }
 
-const LABEL = { payment_in: 'Payment In', payment_out: 'Payment Out', expense: 'Expense', transfer: 'Contra', match: 'Match', ignore: 'Ignore' };
+// Money paid out of the bank:
+//  - narration names a company (or a known party)  -> payment against that supplier's purchase bills
+//  - otherwise, up to Rs 1,00,000                    -> direct expense (fuel / bills in their own category)
+//  - otherwise (above Rs 1,00,000, no company)       -> left for you to choose
+export const EXPENSE_LIMIT = 100000;
+const COMPANY_RE = /\b(PVT|PRIVATE|LTD|LIMITED|LLP|INC|INDUSTRIES|INDUSTRY|ENTERPRISES?|ENGINEERING|ENGINEERS|TRADERS|TRADING|CORPORATION|CORP|COMPANY|TECHNOLOGY|TECHNOLOGIES|WORKS|MILLS|AGENC(Y|IES)|SOLUTIONS|SYSTEMS|INTERNATIONAL|EXPORTS?|IMPORTS?|PRODUCTS|COMPRESSORS?|MOTORS|STEELS?|PLAST|POLYMERS?|CHEMICALS?|PHARMA|TEXTILES?|SPINNING|ELECTRICALS?|HARDWARE|INFRA|AUTOMATION|MACHINERY|MACHINES|EQUIPMENTS?|MANUFACTURING|FABRICATORS?|PNEUMATICS?|HYDRAULICS?|BEARINGS?|TOOLS)\b/;
+const KEEP_EXP = ['Petrol', 'Diesel', 'Electricity', 'Telephone', 'Salary', 'Bank Charges'];
+function planDebit(l, options, parties, categories) {
+  const top = options[0];
+  if (top && top.kind === 'match' && top.score >= 60) return { action: 'match', match: top };
+  if (top && top.kind === 'transfer') return { action: 'transfer', other_account_id: top.other_account_id };
+  const name = nameFromNarration(l.description);
+  const catId = (n) => categories.find((c) => c.name === n)?.id || null;
+  const bill = options.find((o) => o.kind === 'expense' && KEEP_EXP.includes(o.category));
+  if (bill) return { action: 'expense', category_id: catId(bill.category), paid_to: bill.category === 'Bank Charges' ? 'Bank' : (name || bill.category) };
+  const known = parties.map((p) => ({ p, s: partyNameScore(l.description, p.name) })).filter((x) => x.s >= 0.6).sort((a, b) => b.s - a.s)[0];
+  if (known) return { action: 'payment_out', party_id: known.p.id };
+  if (name && COMPANY_RE.test(name)) return { action: 'payment_out', party_id: null, newParty: name };
+  if (num(l.debit) <= EXPENSE_LIMIT) return { action: 'expense', category_id: catId('Other Expenses'), paid_to: name || 'Bank payment' };
+  return { action: 'expense', category_id: null, paid_to: name || '' };
+}
+
+const LABEL = { payment_in: 'Payment In', payment_out: 'Purchase bill payment', expense: 'Expense', transfer: 'Contra', match: 'Match', ignore: 'Ignore' };
 
 export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
   const { parties, accounts, categories, canWrite, company, reload: reloadMasters } = useMasters();
@@ -83,7 +105,10 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         const s = suggestFor(l, ctx);
         const top = s[0];
         let r = { sel: false, action: credit ? 'payment_in' : 'payment_out', party_id: null, invoice_id: 'auto', category_id: null, paid_to: '', other_account_id: null, match: null, suggested: false, options: s };
-        if (top) {
+        if (!credit) {
+          const pl = planDebit(l, s, ctx.parties, categories);
+          r = { ...r, ...pl, invoice_id: 'auto', sel: true, suggested: true };
+        } else if (top) {
           if (top.kind === 'match' && top.score >= 60) r = { ...r, action: 'match', match: top, sel: true, suggested: true };
           else if ((top.kind === 'payment_in' || top.kind === 'payment_out') && top.score >= 45) r = { ...r, action: top.kind, party_id: top.party_id, invoice_id: top.invoice_id || 'auto', sel: true, suggested: true };
           else if (top.kind === 'expense' && top.score >= 45) r = { ...r, action: 'expense', category_id: categories.find((c) => c.name === top.category)?.id || null, paid_to: top.category === 'Bank Charges' ? 'Bank' : (nameFromNarration(l.description) || top.category), sel: true, suggested: true };
@@ -123,13 +148,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         const r = next[l.id];
         if (!r || !['payment_in', 'payment_out'].includes(r.action)) { if (r && isValid(r)) next[l.id] = { ...r, sel: true }; continue; }
         if (r.party_id) { next[l.id] = { ...r, sel: true }; continue; }
-        const exp = r.action === 'payment_out' && (r.options || []).find((o) => o.kind === 'expense');
-        const expCat = exp && categories.find((c) => c.name === exp.category);
-        if (expCat) { // card / fuel / bill payments go to Expenses, not Payment Out
-          next[l.id] = { ...r, action: 'expense', category_id: expCat.id, paid_to: nameFromNarration(l.description) || exp.category, sel: true };
-          continue;
-        }
-        const name = nameFromNarration(l.description);
+        const name = r.newParty || nameFromNarration(l.description);
         if (!name) { noName += 1; continue; }
         const key = name.toLowerCase();
         let pid = made[key] || parties.find((p) => p.name.trim().toLowerCase() === key)?.id
@@ -189,7 +208,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         {canWrite && <button className="btn" onClick={() => setNewParty('toolbar')}>+ New party</button>}
         <button className="btn" onClick={reload}>↻ Refresh</button>
       </div>
-      <Tabs tabs={[['in', 'Step 1: Payment In (money received)'], ['out', 'Step 2: Payment Out (money paid)'], ['all', 'All lines'], ['done', 'View posted entries']]} value={flow} onChange={setFlow} />
+      <Tabs tabs={[['in', 'Step 1: Payment In (money received)'], ['out', 'Step 2: Money paid (Expense / Purchase bill)'], ['all', 'All lines'], ['done', 'View posted entries']]} value={flow} onChange={setFlow} />
       {!account && <div className="empty">Select a bank account.</div>}
       <ErrorBox error={error} onRetry={reload} />
       {loading && account && <Loading />}
@@ -226,7 +245,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
               <button className="btn small" onClick={() => selectAll(false)}>Untick all</button>
               <span className="muted">{lines.length} pending line(s) • rows marked <Badge status="sent">suggested</Badge> were pre-filled — please check them</span>
             </div>
-            {canWrite && <button className="btn primary" disabled={busy} onClick={autoEntry} title="Creates missing parties from the bank narration, ticks every row and posts">{busy ? 'Working...' : (flow === 'out' ? 'Auto entry: all Payment Out' : flow === 'in' ? 'Auto entry: all Payment In' : 'Auto entry: all lines')}</button>}
+            {canWrite && <button className="btn primary" disabled={busy} onClick={autoEntry} title="Creates missing parties from the bank narration, ticks every row and posts">{busy ? 'Working...' : (flow === 'out' ? 'Auto entry: all money paid' : flow === 'in' ? 'Auto entry: all Payment In' : 'Auto entry: all lines')}</button>}
             {canWrite && <button className="btn primary" disabled={busy || !ready.length} onClick={() => post()}>{busy ? 'Posting…' : `✔ Post ${ready.length} selected`}</button>}
           </div>
           <div className="dt-wrap">
@@ -268,6 +287,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
                         )}
                         {r.action === 'expense' && (
                           <div className="bulk-cell">
+                            {!credit && !r.category_id && num(l.debit) > EXPENSE_LIMIT && <span className="neg">Above Rs 1,00,000 - choose a category or Purchase bill payment</span>}
                             <select value={r.category_id || ''} onChange={(e) => upd(l.id, { category_id: e.target.value || null, sel: Boolean(e.target.value) })}>
                               <option value="">Expense category…</option>
                               {categories.filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
