@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { friendlyError, q, rpc, useQuery } from '../lib/api';
 import { amountInWords, DOC_TYPES, fmtDate, fmtDateTime, inr, num, qty, stateName } from '../lib/format';
 import { invoicePdf } from '../lib/pdf';
+import { INVOICE_STYLE_KEY, invoiceStyle } from '../lib/tallyPdf';
 import { Badge, ErrorBox, Loading, PageHeader, useConfirm, useToast } from '../components/ui';
 import { useMasters } from '../components/Masters';
 import Attachments from '../components/Attachments';
@@ -17,6 +18,8 @@ export default function DocView() {
   const confirm = useConfirm();
   const { partyById, itemById, canWrite, isAdmin } = useMasters();
   const [pay, setPay] = useState(false);
+  const [pdfStyle, setPdfStyle] = useState(invoiceStyle());
+  const changeStyle = (v) => { setPdfStyle(v); try { localStorage.setItem(INVOICE_STYLE_KEY, v); } catch { /* ignore */ } };
   const { data, loading, error, reload } = useQuery(async () => {
     const inv = await q(supabase.from('invoices').select('*').eq('id', id).single());
     const [lines, allocs, notes, against, created, challan] = await Promise.all([
@@ -91,6 +94,12 @@ export default function DocView() {
     <div>
       <PageHeader title={`${meta.label} ${inv.doc_no}`} sub={<><Badge status={inv.status} /> {party?.name} • {fmtDate(inv.doc_date)}</>}>
         <button className="btn" onClick={() => pdf('save')}>⬇ PDF</button>
+        {['sale', 'purchase', 'sale_return', 'purchase_return'].includes(type) && (
+          <select value={pdfStyle} onChange={(e) => changeStyle(e.target.value)} title="Invoice print layout">
+            <option value="tally">Layout: Tally Prime</option>
+            <option value="classic">Layout: Adhyashakti (old)</option>
+          </select>
+        )}
         <button className="btn" onClick={() => pdf('print')}>🖨 Print</button>
         {canWrite && !cancelled && inv.status !== 'converted' && <Link className="btn" to={`/docs/${type}/${id}/edit`}>Edit</Link>}
         {canWrite && meta.accounting && !cancelled && balance > 0 && <button className="btn primary" onClick={() => setPay(true)}>{payDir === 'in' ? 'Receive Payment' : 'Make Payment'}</button>}

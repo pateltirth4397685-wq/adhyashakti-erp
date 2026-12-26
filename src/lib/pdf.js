@@ -3,6 +3,7 @@ import autoTable from 'jspdf-autotable';
 import { amountInWords, DOC_TYPES, fmtDate, inr, num, qty, stateName } from './format';
 import { appContext } from './exporters';
 import { INVOICE_HEADER } from './invoiceConfig';
+import { invoiceStyle, tallyInvoicePdf } from './tallyPdf';
 
 const BLUE = [11, 79, 138];
 
@@ -95,6 +96,9 @@ const rs = (v) => '₹' + inr(v);
 export async function invoicePdf({ inv, lines, party, mode = 'save', itemById = {}, challanNo = '' }) {
   const win = mode === 'print' ? window.open('', '_blank') : null;   // open now, while the click is still "fresh"
   const { font, logo } = await loadInvoiceAssets();
+  if (invoiceStyle() === 'tally' && ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(inv.doc_type)) {
+    return tallyInvoicePdf({ inv, lines, party, mode, itemById, challanNo, font, win });
+  }
   const co = appContext.company || {};
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   doc.addFileToVFS('DejaVu.ttf', font.regular); doc.addFont('DejaVu.ttf', 'DejaVu', 'normal');

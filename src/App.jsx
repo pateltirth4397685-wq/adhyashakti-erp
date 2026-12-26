@@ -1,4 +1,20 @@
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useState } from 'react';
+
+class PageErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return (
+      <div className="center-screen"><div className="card login-card">
+        <h2>Something went wrong on this page</h2>
+        <p className="error-box">{String(this.state.err?.message || this.state.err)}</p>
+        <p className="muted">Send this message to support. Your data is safe.</p>
+        <button className="btn primary" onClick={() => { window.location.hash = '#/'; window.location.reload(); }}>Go to Dashboard</button>
+      </div></div>
+    );
+  }
+}
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { configured, supabase } from './lib/supabase';
 import { ConfirmProvider, Loading, ToastProvider } from './components/ui';
@@ -98,7 +114,7 @@ function AuthGate() {
   }
   return (
     <MastersProvider profile={profile}>
-      <HashRouter><Shell /></HashRouter>
+      <HashRouter><PageErrorBoundary><Shell /></PageErrorBoundary></HashRouter>
     </MastersProvider>
   );
 }
