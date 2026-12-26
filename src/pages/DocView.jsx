@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { friendlyError, q, rpc, useQuery } from '../lib/api';
@@ -35,6 +35,22 @@ export default function DocView() {
     ]);
     return { inv, lines, allocs, notes, against, created, payments, rets, challanNo: challan?.doc_no || '' };
   }, [id]);
+
+  // on-screen preview: the same Tally Prime layout that prints / downloads
+  const [preview, setPreview] = useState({ url: '', err: '' });
+  const [showPreview, setShowPreview] = useState(() => { try { return localStorage.getItem('aat_show_preview') !== '0'; } catch { return true; } });
+  const tallyDoc = ['sale', 'purchase', 'sale_return', 'purchase_return'].includes(type);
+  useEffect(() => {
+    if (!data || !tallyDoc || !showPreview) return undefined;
+    let url = ''; let gone = false;
+    const party = partyById[data.inv.party_id];
+    invoicePdf({ inv: { ...data.inv, against_no: data.against?.doc_no }, lines: data.lines, party, mode: 'blob', itemById, challanNo: data.challanNo })
+      .then((blob) => { if (gone || !blob) return; url = URL.createObjectURL(blob); setPreview({ url, err: '' }); })
+      .catch((e) => { if (!gone) setPreview({ url: '', err: e.message }); });
+    return () => { gone = true; if (url) URL.revokeObjectURL(url); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, pdfStyle, showPreview, tallyDoc, partyById]);
+  const togglePreview = () => { const v = !showPreview; setShowPreview(v); try { localStorage.setItem('aat_show_preview', v ? '1' : '0'); } catch { /* ignore */ } };
 
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox error={error} onRetry={reload} />;
@@ -93,6 +109,17 @@ export default function DocView() {
         {canWrite && !meta.accounting && <button className="btn danger" onClick={del}>Delete</button>}
         {isAdmin && meta.accounting && cancelled && <button className="btn danger" onClick={delPermanent}>🗑 Delete permanently</button>}
       </PageHeader>
+      {tallyDoc && (
+        <div className="card">
+          <div className="card-head">
+            <h3>Invoice preview {pdfStyle === 'tally' ? '(Tally Prime layout)' : '(Adhyashakti layout)'}</h3>
+            <button className="btn small" onClick={togglePreview}>{showPreview ? 'Hide preview' : 'Show preview'}</button>
+          </div>
+          {showPreview && (preview.err ? <div className="error-box">Preview error: {preview.err}</div>
+            : preview.url ? <iframe title="Invoice preview" src={preview.url + '#toolbar=1&navpanes=0&view=FitH'} style={{ width: '100%', height: '1150px', border: '1px solid #d0d7e2', borderRadius: 6, background: '#fff' }} />
+              : <Loading />)}
+        </div>
+      )}
       {cancelled && <div className="error-box">Cancelled on {fmtDateTime(inv.cancelled_at)} — {inv.cancel_reason}</div>}
       <div className="grid-3">
         <div className="card">
