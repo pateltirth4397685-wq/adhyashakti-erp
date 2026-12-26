@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { configured, supabase } from './lib/supabase';
 import { ConfirmProvider, Loading, ToastProvider } from './components/ui';
 import { MastersProvider, useMasters } from './components/Masters';
@@ -98,7 +98,7 @@ function AuthGate() {
   }
   return (
     <MastersProvider profile={profile}>
-      <BrowserRouter><Shell /></BrowserRouter>
+      <HashRouter><Shell /></HashRouter>
     </MastersProvider>
   );
 }
