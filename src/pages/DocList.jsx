@@ -39,12 +39,15 @@ export default function DocList() {
     for (const r of data || []) {
       if (r.status === 'cancelled') continue;
       const k = String(r.doc_date).slice(0, 7);
-      m[k] = m[k] || { id: k, month: k, count: 0, taxable: 0, gst: 0, total: 0, paid: 0 };
+      m[k] = m[k] || { id: k, month: k, count: 0, taxable: 0, gst: 0, total: 0, paid: 0, bills: [] };
       const x = m[k];
+      x.bills.push(r);
       x.count += 1; x.taxable += num(r.taxable_total); x.gst += num(r.cgst_total) + num(r.sgst_total) + num(r.igst_total);
       x.total += num(r.grand_total); x.paid += num(r.paid_amount);
     }
-    return Object.values(m).sort((a, b) => (a.month < b.month ? -1 : 1));
+    const nc = (a, b) => String(a.doc_no || '').localeCompare(String(b.doc_no || ''), 'en', { numeric: true, sensitivity: 'base' });
+    Object.values(m).forEach((x) => x.bills.sort((a, b) => (a.doc_date < b.doc_date ? -1 : a.doc_date > b.doc_date ? 1 : nc(a, b))));
+    return Object.values(m).sort((a, b) => (a.month < b.month ? 1 : -1)); // latest month first
   }, [data]);
   if (!meta) return <div className="error-box">Unknown document type</div>;
   const monthLabel = (k) => new Date(k + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -90,6 +93,55 @@ export default function DocList() {
       <Tabs tabs={[['list', 'Bill list'], ['month', 'Month-wise']]} value={view} onChange={setView} />
       <ErrorBox error={error} onRetry={reload} />
       {!loading && view === 'month' && (
+        <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+          {months.length === 0 && <div className="empty">No bills in this period.</div>}
+          {months.map((m) => {
+            const open = !!openMonths[m.month];
+            return (
+              <div key={m.month} style={{ borderBottom: '1px solid #e6eaf0' }}>
+                <div role="button" tabIndex={0} onClick={() => toggleMonth(m.month)} onKeyDown={(e) => { if (e.key === 'Enter') toggleMonth(m.month); }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 20px', cursor: 'pointer', background: open ? '#f1f4f9' : '#fff' }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" />
+                  </svg>
+                  <b style={{ fontSize: 16 }}>{monthLabel(m.month)}</b>
+                  <span className="muted">({m.count})</span>
+                  <span style={{ flex: 1 }} />
+                  <b style={{ fontSize: 16 }}>{'\u20B9'}{inr(m.total)}</b>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} aria-hidden="true"><polyline points="9 6 15 12 9 18" /></svg>
+                </div>
+                {open && (
+                  <div style={{ padding: '0 20px 14px', background: '#f8fafc' }}>
+                    <div className="dt-wrap"><table className="table">
+                      <thead><tr><th>Date</th><th>Number</th><th>{meta.partyType === 'supplier' ? 'Supplier' : 'Customer'}</th><th className="r">Taxable</th><th className="r">GST</th><th className="r">Total</th>{money && <><th className="r">{type.endsWith('return') ? 'Adjusted' : 'Paid'}</th><th className="r">Balance</th></>}<th>Status</th></tr></thead>
+                      <tbody>
+                        {m.bills.map((r) => (
+                          <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => nav(`/docs/${type}/${r.id}`)}>
+                            <td>{fmtDate(r.doc_date)}</td><td><b>{r.doc_no}</b></td><td>{r.parties?.name}</td>
+                            <td className="r">{inr(r.taxable_total)}</td><td className="r">{inr(num(r.cgst_total) + num(r.sgst_total) + num(r.igst_total))}</td>
+                            <td className="r"><b>{inr(r.grand_total)}</b></td>
+                            {money && <><td className="r">{inr(r.paid_amount)}</td><td className="r">{inr(num(r.grand_total) - num(r.paid_amount))}</td></>}
+                            <td><Badge status={r.status} /></td>
+                          </tr>
+                        ))}
+                        <tr style={{ fontWeight: 700 }}><td colSpan={3}>Total {monthLabel(m.month)}</td><td className="r">{inr(m.taxable)}</td><td className="r">{inr(m.gst)}</td><td className="r">{inr(m.total)}</td>
+                          {money && <><td className="r">{inr(m.paid)}</td><td className="r">{inr(m.total - m.paid)}</td></>}<td /></tr>
+                      </tbody>
+                    </table></div>
+                    <button className="btn small" style={{ marginTop: 8 }} onClick={() => openMonth(m.month)}>Open in bill list (Excel / PDF)</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {months.length > 0 && (
+            <div style={{ display: 'flex', padding: '14px 20px', fontWeight: 700, background: '#f1f4f9' }}>
+              <span>Total ({months.reduce((a, x) => a + x.count, 0)} bills)</span><span style={{ flex: 1 }} /><span>{'\u20B9'}{inr(months.reduce((a, x) => a + x.total, 0))}</span>
+            </div>
+          )}
+        </div>
+      )}
+      {false && !loading && view === 'month' && (
         <div className="card">
           <DataTable title={`${meta.plural} - Month-wise`} subtitle={`${fmtDate(range.from)} to ${fmtDate(range.to)}`} rows={months} searchable={false}
             onRowClick={(r) => openMonth(r.month)} emptyText="No bills in this period."
