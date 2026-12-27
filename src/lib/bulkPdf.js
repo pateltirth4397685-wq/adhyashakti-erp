@@ -1,5 +1,5 @@
-﻿// Download many invoices / payment vouchers at once: one ZIP with a PDF for each entry.
-import { zipSync } from 'fflate';
+﻿// Download many invoices / payment vouchers at once: ALL of them in ONE PDF file.
+import { PDFDocument } from 'pdf-lib';
 import { supabase } from './supabase';
 import { q } from './api';
 import { invoicePdf, paymentPdf } from './pdf';
@@ -7,13 +7,21 @@ import { invoicePdf, paymentPdf } from './pdf';
 const safe = (s) => String(s || 'file').replace(/[\\/:*?"<>|]+/g, '-').trim();
 const chunks = (arr, n) => { const out = []; for (let i = 0; i < arr.length; i += n) out.push(arr.slice(i, i + n)); return out; };
 
-function saveZip(files, name) {
-  const zipped = zipSync(files, { level: 0 }); // PDFs are already compressed
-  const url = URL.createObjectURL(new Blob([zipped], { type: 'application/zip' }));
+// files: { name: Uint8Array(pdf) } in order -> one combined PDF download
+async function saveOnePdf(files, name) {
+  const merged = await PDFDocument.create();
+  for (const bytes of Object.values(files)) {
+    const src = await PDFDocument.load(bytes);
+    const pages = await merged.copyPages(src, src.getPageIndices());
+    pages.forEach((pg) => merged.addPage(pg));
+  }
+  merged.setTitle(name);
+  const out = await merged.save();
+  const url = URL.createObjectURL(new Blob([out], { type: 'application/pdf' }));
   const a = document.createElement('a');
-  a.href = url; a.download = safe(name) + '.zip';
+  a.href = url; a.download = safe(name) + '.pdf';
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 const unique = (files, name) => { let n = name; let i = 2; while (files[n + '.pdf']) n = `${name} (${i++})`; return n + '.pdf'; };
 
@@ -42,7 +50,7 @@ export async function downloadInvoicesZip({ ids, title, partyById = {}, itemById
     files[unique(files, safe(`${inv.doc_date} ${inv.doc_no} ${party}`).slice(0, 120))] = new Uint8Array(await blob.arrayBuffer());
     done += 1; if (onProgress) onProgress(done, invs.length);
   }
-  saveZip(files, title);
+  await saveOnePdf(files, title);
   return invs.length;
 }
 
@@ -65,6 +73,6 @@ export async function downloadPaymentsZip({ ids, title, partyById = {}, accountB
     files[unique(files, safe(`${pay.pay_date} ${pay.voucher_no} ${party}`).slice(0, 120))] = new Uint8Array(await blob.arrayBuffer());
     done += 1; if (onProgress) onProgress(done, pays.length);
   }
-  saveZip(files, title);
+  await saveOnePdf(files, title);
   return pays.length;
 }

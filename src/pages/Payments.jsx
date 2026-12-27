@@ -151,7 +151,7 @@ export function PaymentList() {
     try {
       const n = await downloadPaymentsZip({ ids, title: `${dir === 'in' ? 'Payment In' : 'Payment Out'} ${range.from} to ${range.to}`, partyById, accountById,
         onProgress: (d, t) => setZipBusy(d + ' / ' + t) });
-      toastL(n + ' PDF downloaded in one ZIP file');
+      toastL(n + ' vouchers in one PDF file');
     } catch (e) { toastL(friendlyError(e), 'error'); }
     setZipBusy('');
   };

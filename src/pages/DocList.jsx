@@ -21,7 +21,7 @@ export default function DocList() {
     setZipBusy('0 / ' + ids.length);
     try {
       const n = await downloadInvoicesZip({ ids, title: label, partyById, itemById, onProgress: (d, t) => setZipBusy(d + ' / ' + t) });
-      toast(n + ' PDF downloaded in one ZIP file');
+      toast(n + ' bills in one PDF file');
     } catch (e) { toast(friendlyError(e), 'error'); }
     setZipBusy('');
   };
