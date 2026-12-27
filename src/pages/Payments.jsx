@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { friendlyError, newId, q, qAll, rpc, useQuery } from '../lib/api';
 import { DOC_TYPES, fmtDate, fmtDateTime, inr, num, PAY_MODES, r2, todayISO } from '../lib/format';
 import { paymentPdf } from '../lib/pdf';
+import { downloadPaymentsZip } from '../lib/bulkPdf';
 import { uploadFiles } from '../lib/storage';
 import { Badge, DateRange, ErrorBox, Field, FilePicker, Loading, Modal, PageHeader, useConfirm, useDateRange, useToast } from '../components/ui';
 import { AccountSelect, PartySelect, useMasters } from '../components/Masters';
@@ -139,8 +140,21 @@ export function PaymentList() {
   const { dir } = useParams();
   const [sp, setSp] = useSearchParams();
   const nav = useNavigate();
-  const { canWrite } = useMasters();
+  const { canWrite, partyById, accountById } = useMasters();
   const [range, setRange] = useDateRange('fy');
+  const toastL = useToast();
+  const [zipBusy, setZipBusy] = useState('');
+  const pdfAll = async () => {
+    const ids = (data || []).filter((r) => r.status !== 'cancelled').map((r) => r.id);
+    if (!ids.length) { toastL('No vouchers to download', 'error'); return; }
+    setZipBusy('0 / ' + ids.length);
+    try {
+      const n = await downloadPaymentsZip({ ids, title: `${dir === 'in' ? 'Payment In' : 'Payment Out'} ${range.from} to ${range.to}`, partyById, accountById,
+        onProgress: (d, t) => setZipBusy(d + ' / ' + t) });
+      toastL(n + ' PDF downloaded in one ZIP file');
+    } catch (e) { toastL(friendlyError(e), 'error'); }
+    setZipBusy('');
+  };
   const [form, setForm] = useState(sp.get('new') ? { party_id: sp.get('party') } : null);
   useEffect(() => { if (sp.get('new')) setForm({ party_id: sp.get('party') }); }, [sp, dir]);
   const { data, loading, error, reload } = useQuery(() => qAll(() => supabase.from('payments')
@@ -151,6 +165,7 @@ export function PaymentList() {
     <div>
       <PageHeader title={title}>
         <DateRange value={range} onChange={setRange} />
+        <button className="btn" disabled={!!zipBusy} onClick={pdfAll} title="Every voucher in this list as PDF, in one ZIP file">{zipBusy ? 'Making PDFs ' + zipBusy : 'Download all PDF'}</button>
         {canWrite && <Link className="btn" to={`/bank-import?tab=bulk&flow=${dir}`}>⬆ From bank statement</Link>}
         {canWrite && <button className="btn primary" onClick={() => setForm({})}>+ New {dir === 'in' ? 'Receipt' : 'Payment'}</button>}
       </PageHeader>

@@ -7,12 +7,24 @@ import { Badge, DateRange, ErrorBox, Loading, PageHeader, Tabs, useConfirm, useD
 import { useMasters } from '../components/Masters';
 import DataTable from '../components/DataTable';
 import { PaymentForm } from './Payments';
+import { downloadInvoicesZip } from '../lib/bulkPdf';
 
 export default function DocList() {
   const { type } = useParams();
   const meta = DOC_TYPES[type];
   const nav = useNavigate();
-  const { canWrite, isAdmin } = useMasters();
+  const { canWrite, isAdmin, partyById, itemById } = useMasters();
+  const [zipBusy, setZipBusy] = useState('');
+  const pdfAll = async (list, label) => {
+    const ids = list.filter((r) => r.status !== 'cancelled').map((r) => r.id);
+    if (!ids.length) { toast('No bills to download', 'error'); return; }
+    setZipBusy('0 / ' + ids.length);
+    try {
+      const n = await downloadInvoicesZip({ ids, title: label, partyById, itemById, onProgress: (d, t) => setZipBusy(d + ' / ' + t) });
+      toast(n + ' PDF downloaded in one ZIP file');
+    } catch (e) { toast(friendlyError(e), 'error'); }
+    setZipBusy('');
+  };
   const toast = useToast();
   const confirm = useConfirm();
   const [range, setRange] = useDateRange('fy');
@@ -102,6 +114,11 @@ export default function DocList() {
           <option value="date_desc">Date: new → old</option>
         </select>
         {isAdmin && cancelledCount > 0 && <button className="btn danger" onClick={delAll}>🗑 Delete cancelled ({cancelledCount})</button>}
+        {['sale', 'purchase', 'sale_return', 'purchase_return'].includes(type) && (
+          <button className="btn" disabled={!!zipBusy} onClick={() => pdfAll(rows, `${meta.plural} ${range.from} to ${range.to}`)} title="Every bill in this list as PDF, in one ZIP file">
+            {zipBusy ? 'Making PDFs ' + zipBusy : 'Download all PDF'}
+          </button>
+        )}
         {canWrite && ['sale', 'purchase'].includes(type) && <Link className="btn" to={`/bill-upload?type=${type}`}>⬆ Upload bill (auto entry)</Link>}
         {canWrite && <Link className="btn primary" to={`/docs/${type}/new`}>+ New {meta.label}</Link>}
       </PageHeader>
@@ -143,7 +160,10 @@ export default function DocList() {
                           {money && <><td className="r">{inr(m.paid)}</td><td className="r">{inr(m.total - m.paid)}</td></>}<td /></tr>
                       </tbody>
                     </table></div>
-                    <button className="btn small" style={{ marginTop: 8 }} onClick={() => openMonth(m.month)}>Open in bill list (Excel / PDF)</button>
+                    <button className="btn small" style={{ marginTop: 8 }} onClick={() => openMonth(m.month)}>Open in bill list (Excel / PDF)</button>{' '}
+                    <button className="btn small primary" style={{ marginTop: 8 }} disabled={!!zipBusy} onClick={() => pdfAll(m.bills, `${meta.plural} ${monthLabel(m.month)}`)}>
+                      {zipBusy ? 'Making PDFs ' + zipBusy : `Download ${monthLabel(m.month)} PDF`}
+                    </button>
                   </div>
                 )}
               </div>
