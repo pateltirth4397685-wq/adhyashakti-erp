@@ -1,3 +1,7 @@
+-- =====================================================================
+-- 13: bank statement -> Salary as Journal Voucher (Dr Salary / Cr Bank)
+-- Safe to re-run.
+-- =====================================================================
 create or replace function post_bank_lines(p jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -18,6 +22,7 @@ begin
       v_amt := case when l.credit > 0 then l.credit else l.debit end;
       v_mode := coalesce(jt(it, 'mode'), _guess_mode(coalesce(l.description, '')));
       if v_mode = 'cash' then v_mode := 'bank'; end if;
+
       if v_action in ('payment_in', 'payment_out') then
         if v_action = 'payment_in' and l.credit = 0 then raise exception 'Payment In needs a credit (money-in) line'; end if;
         if v_action = 'payment_out' and l.debit = 0 then raise exception 'Payment Out needs a debit (money-out) line'; end if;
@@ -45,6 +50,7 @@ begin
           'amount', v_amt, 'payment_status', 'paid', 'account_id', l.account_id, 'mode', v_mode,
           'reference_no', coalesce(l.utr, l.reference), 'bank_line_id', l.id));
       elsif v_action = 'journal' then
+        -- salary paid from the bank: Journal Voucher  Dr Salary  /  Cr Bank
         if l.debit = 0 then raise exception 'Salary JV needs a debit (money-out) line'; end if;
         v_acc := ju(it, 'debit_account_id');
         if v_acc is null then
@@ -85,4 +91,6 @@ begin
   end loop;
   return jsonb_build_object('posted', v_ok, 'failed', v_fail, 'results', v_out);
 end $$;
+
 grant execute on function post_bank_lines(jsonb) to authenticated;
+notify pgrst, 'reload schema';

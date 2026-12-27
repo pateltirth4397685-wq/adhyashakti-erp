@@ -12,9 +12,9 @@ import { AccountSelect, PartySelect, useMasters } from '../components/Masters';
 import { PartyForm } from './Parties';
 
 const ACTIONS_IN = [['payment_in', 'Payment In (receipt)'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
-const ACTIONS_OUT = [['expense', 'Expense'], ['payment_out', 'Purchase bill payment (company)'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
+const ACTIONS_OUT = [['expense', 'Expense'], ['payment_out', 'Purchase bill payment (supplier)'], ['journal', 'Salary (JV)'], ['transfer', 'Contra / transfer'], ['match', 'Match existing entry'], ['ignore', 'Ignore']];
 const isValid = (r) => Boolean(r && ((['payment_in', 'payment_out'].includes(r.action) && r.party_id) || (r.action === 'expense' && r.category_id)
-  || (r.action === 'transfer' && r.other_account_id) || (r.action === 'match' && r.match) || r.action === 'ignore'));
+  || (r.action === 'transfer' && r.other_account_id) || (r.action === 'match' && r.match) || r.action === 'ignore' || r.action === 'journal'));
 // Party name from a bank narration, e.g. "NEFT-SBIN0001234-ASTRON ZIRCON PVT LTD-UTR123" -> "ASTRON ZIRCON PVT LTD"
 const NAR_STOP = new Set(['NEFT', 'RTGS', 'IMPS', 'UPI', 'TRF', 'TRANSFER', 'TO', 'BY', 'FROM', 'CR', 'DR', 'INB', 'MB', 'IB', 'CLG', 'CHQ', 'CHEQUE', 'BRN',
   'ACH', 'NACH', 'ECS', 'INWARD', 'OUTWARD', 'PAYMENT', 'P2A', 'P2M', 'REV', 'SENT', 'RECEIVED', 'UTR', 'REF', 'NO', 'MOB', 'NET', 'BANKING', 'FT', 'IFT', 'OTH', 'SELF',
@@ -38,22 +38,25 @@ export function nameFromNarration(desc) {
 //  - otherwise (above Rs 1,00,000, no company)       -> left for you to choose
 export const EXPENSE_LIMIT = 100000;
 const COMPANY_RE = /\b(PVT|PRIVATE|LTD|LIMITED|LLP|INC|INDUSTRIES|INDUSTRY|ENTERPRISES?|ENGINEERING|ENGINEERS|TRADERS|TRADING|CORPORATION|CORP|COMPANY|TECHNOLOGY|TECHNOLOGIES|WORKS|MILLS|AGENC(Y|IES)|SOLUTIONS|SYSTEMS|INTERNATIONAL|EXPORTS?|IMPORTS?|PRODUCTS|COMPRESSORS?|MOTORS|STEELS?|PLAST|POLYMERS?|CHEMICALS?|PHARMA|TEXTILES?|SPINNING|ELECTRICALS?|HARDWARE|INFRA|AUTOMATION|MACHINERY|MACHINES|EQUIPMENTS?|MANUFACTURING|FABRICATORS?|PNEUMATICS?|HYDRAULICS?|BEARINGS?|TOOLS)\b/;
-const KEEP_EXP = ['Petrol', 'Diesel', 'Electricity', 'Telephone', 'Salary', 'Bank Charges'];
+const KEEP_EXP = ['Petrol', 'Diesel', 'Electricity', 'Telephone', 'Bank Charges'];
+const SALARY_RE = /\bSALARY\b|\bSALARIES\b|\bSAL\b|\bWAGES?\b|\bSTIPEND\b/;
 function planDebit(l, options, parties, categories) {
   const top = options[0];
   if (top && top.kind === 'match' && top.score >= 60) return { action: 'match', match: top };
   if (top && top.kind === 'transfer') return { action: 'transfer', other_account_id: top.other_account_id };
   const name = nameFromNarration(l.description);
   const catId = (n) => categories.find((c) => c.name === n)?.id || null;
+  if (SALARY_RE.test(String(l.description || '').toUpperCase())) return { action: 'journal', paid_to: name || 'Salary' };
   const bill = options.find((o) => o.kind === 'expense' && KEEP_EXP.includes(o.category));
   if (bill) return { action: 'expense', category_id: catId(bill.category), paid_to: bill.category === 'Bank Charges' ? 'Bank' : (name || bill.category) };
-  const known = parties.map((p) => ({ p, s: partyNameScore(l.description, p.name) })).filter((x) => x.s >= 0.6).sort((a, b) => b.s - a.s)[0];
+  // only suppliers (purchase-bill parties) get a Payment Out; everybody else is an expense
+  const known = parties.filter((p) => p.party_type !== 'customer').map((p) => ({ p, s: partyNameScore(l.description, p.name) })).filter((x) => x.s >= 0.6).sort((a, b) => b.s - a.s)[0];
   if (known) return { action: 'payment_out', party_id: known.p.id };
   // not one of your parties -> straight to expense, no questions (any amount)
   return { action: 'expense', category_id: catId('Other Expenses'), paid_to: name || 'Bank payment' };
 }
 
-const LABEL = { payment_in: 'Payment In', payment_out: 'Purchase bill payment', expense: 'Expense', transfer: 'Contra', match: 'Match', ignore: 'Ignore' };
+const LABEL = { payment_in: 'Payment In', payment_out: 'Purchase bill payment', journal: 'Salary JV', expense: 'Expense', transfer: 'Contra', match: 'Match', ignore: 'Ignore' };
 
 export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
   const { parties, accounts, categories, canWrite, company, reload: reloadMasters } = useMasters();
@@ -214,7 +217,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         {canWrite && <button className="btn" onClick={() => setNewParty('toolbar')}>+ New party</button>}
         <button className="btn" onClick={reload}>↻ Refresh</button>
       </div>
-      <Tabs tabs={[['in', 'Step 1: Payment In (money received)'], ['out', 'Step 2: Money paid (Expense / Purchase bill)'], ['all', 'All lines'], ['done', 'View posted entries']]} value={flow} onChange={setFlow} />
+      <Tabs tabs={[['in', 'Step 1: Payment In (money received)'], ['out', 'Step 2: Money paid (Purchase bill / Salary JV / Expense)'], ['all', 'All lines'], ['done', 'View posted entries']]} value={flow} onChange={setFlow} />
       {!account && <div className="empty">Select a bank account.</div>}
       <ErrorBox error={error} onRetry={reload} />
       {loading && account && <Loading />}
@@ -311,6 +314,12 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
                           ? <select value={r.match?.id || ''} onChange={(e) => upd(l.id, { match: matches.find((m) => m.id === e.target.value) || null, sel: Boolean(e.target.value) })}>
                               {matches.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
                           : <span className="muted">No existing entry with this amount — choose another type.</span>)}
+                        {r.action === 'journal' && (
+                          <div className="bulk-cell">
+                            <span className="muted">Journal Voucher: Dr Salary / Cr this bank</span>
+                            <input placeholder="Employee name" value={r.paid_to || ''} onChange={(e) => upd(l.id, { paid_to: e.target.value })} />
+                          </div>
+                        )}
                         {r.action === 'ignore' && <span className="muted">Will be hidden from review (not posted).</span>}
                       </td>
                     </tr>

@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 // Public project URL + publishable key (safe for the browser; data is protected by RLS).
+// Used when the .env / hosting environment variables are missing.
 const DEFAULT_URL = 'https://aqzjdwjebqpfgomjezqn.supabase.co';
 const DEFAULT_KEY = 'sb_publishable_hzUdlPAcRqmGxg6T-NTMug_lvBTH3Ll';
 const clean = (v) => String(v || '').trim().replace(/^https?:\/\/(https?:\/\/)/i, '$1');

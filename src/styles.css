@@ -234,3 +234,38 @@ input.r { text-align: right; }
 .upload-drop { text-align: center; padding: 36px; }
 @media (max-width: 1100px) { .bill-review { grid-template-columns: 1fr; } .bill-preview { position: static; } }
 .bill-review > div { min-width: 0; }
+
+/* ===== v2 look: light sidebar like the old Adhyashakti app ===== */
+.app.v2 .sidebar { width: 250px; background: #fff; color: #4b5563; border-right: 1px solid #e5e7eb; }
+.app.v2 .brand { padding: 16px 16px 14px; border-bottom: 0; gap: 10px; }
+.app.v2 .brand-logo { width: 40px; height: 40px; object-fit: contain; }
+.app.v2 .brand-name { color: #111827; font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+.app.v2 .sidebar nav { padding: 6px 10px 30px; display: flex; flex-direction: column; gap: 2px; }
+.app.v2 .sidebar a { color: #4b5563; padding: 11px 12px; font-size: 15.5px; border-left: 0; border-radius: 10px; gap: 14px; }
+.app.v2 .sidebar a:hover { background: #f3f4f6; color: #111827; }
+.app.v2 .sidebar a.active { background: #dbe7fb; color: #1d5fd6; font-weight: 600; }
+.app.v2 .sidebar .ni { display: inline-flex; width: 22px; justify-content: center; color: inherit; }
+.app.v2 .nav-group { margin-top: 4px; }
+.app.v2 .nav-title { color: #9ca3af; font-size: 11px; padding: 10px 12px 4px; }
+.app.v2 .nav-more { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; padding: 9px 12px; background: none; border: 0; border-top: 1px solid #eef0f3;
+  color: #6b7280; font: inherit; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
+.app.v2 .nav-chev { display: inline-flex; transition: transform .15s; } .app.v2 .nav-chev.open { transform: rotate(90deg); }
+.app.v2 .topbar { background: #fff; }
+@media (max-width: 860px) { .app.v2 .sidebar { left: -260px; } .app.v2.nav-open .sidebar { left: 0; box-shadow: 0 10px 40px rgba(0,0,0,.2); } }
+
+/* ===== v2 login ===== */
+.login2 { min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; background: #f5f7fb; }
+.login2-side { background: linear-gradient(150deg, #0d2340 0%, #0b4f8a 60%, #1d5fd6 100%); color: #e8f0fb; padding: 56px 60px; display: flex; flex-direction: column; justify-content: center; }
+.login2-logo { width: 84px; height: 84px; object-fit: contain; background: #fff; border-radius: 18px; padding: 8px; margin-bottom: 22px; }
+.login2-side h1 { margin: 0; font-size: 32px; color: #fff; line-height: 1.2; }
+.login2-side > p { margin: 6px 0 26px; font-size: 16px; color: #b9cde8; }
+.login2-side ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; }
+.login2-main { display: grid; place-items: center; padding: 30px; }
+.login2-card { width: 100%; max-width: 400px; background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 32px; box-shadow: 0 10px 30px rgba(15, 35, 64, .08);
+  display: flex; flex-direction: column; gap: 13px; }
+.login2-card h2 { margin: 0; font-size: 24px; } .login2-card > .muted { margin: -6px 0 6px; }
+.login2-card input { padding: 11px 12px; font-size: 15px; border-radius: 8px; }
+.pw-wrap { position: relative; display: flex; } .pw-wrap input { flex: 1; padding-right: 60px; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: 0; color: var(--blue); cursor: pointer; font: inherit; font-size: 13px; }
+.btn.big { padding: 12px; font-size: 15.5px; border-radius: 8px; justify-content: center; }
+@media (max-width: 860px) { .login2 { grid-template-columns: 1fr; } .login2-side { padding: 30px 24px; } .login2-side ul { display: none; } }

@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { friendlyError, qAll, rpc, useQuery } from '../lib/api';
-import { DOC_TYPES, fmtDate, num, todayISO } from '../lib/format';
+import { DOC_TYPES, fmtDate, inr, num, r2, todayISO } from '../lib/format';
 import { Badge, DateRange, ErrorBox, Loading, PageHeader, Tabs, useConfirm, useDateRange, useToast } from '../components/ui';
 import { useMasters } from '../components/Masters';
 import DataTable from '../components/DataTable';
+import { PaymentForm } from './Payments';
 
 export default function DocList() {
   const { type } = useParams();
@@ -16,11 +17,14 @@ export default function DocList() {
   const confirm = useConfirm();
   const [range, setRange] = useDateRange('fy');
   const [status, setStatus] = useState('all');
-  const [view, setView] = useState('list');
+  const [view, setView] = useState(() => (['sale', 'purchase'].includes(type) ? 'month' : 'list'));
+  const [payFor, setPayFor] = useState(null);
+  const [openMonths, setOpenMonths] = useState({});
+  const toggleMonth = (k) => setOpenMonths((o) => ({ ...o, [k]: !o[k] }));
   const [sortBy, setSortBy] = useState(() => { try { return localStorage.getItem('aat_doc_sort') || 'no_asc'; } catch { return 'no_asc'; } });
   const changeSort = (v) => { setSortBy(v); try { localStorage.setItem('aat_doc_sort', v); } catch { /* ignore */ } };
   const { data, loading, error, reload } = useQuery(() => qAll(() => supabase.from('invoices')
-    .select('id, doc_no, doc_date, due_date, ref_no, taxable_total, cgst_total, sgst_total, igst_total, grand_total, paid_amount, status, parties(name, gstin)')
+    .select('id, party_id, doc_no, doc_date, due_date, ref_no, taxable_total, cgst_total, sgst_total, igst_total, grand_total, paid_amount, status, parties(name, gstin)')
     .eq('doc_type', type).gte('doc_date', range.from).lte('doc_date', range.to)
     .order('doc_date', { ascending: false }).order('doc_no', { ascending: false })), [type, range.from, range.to]);
   const today = todayISO();
@@ -58,6 +62,17 @@ export default function DocList() {
     setView('list');
   };
   const cancelledCount = (data || []).filter((r) => r.status === 'cancelled').length;
+  const payDir = ['sale', 'purchase_return'].includes(type) ? 'in' : 'out';
+  const canPay = canWrite && ['sale', 'purchase'].includes(type);
+  const delSale = async (r) => {
+    if (!(await confirm({ title: `Delete ${r.doc_no} permanently?`, danger: true, confirmText: 'Delete invoice',
+      message: 'This sale invoice and all its ledger / GST / stock entries will be removed for ever. Payments linked to it stay saved as advance (on-account) for the party. This cannot be undone.' }))) return;
+    try {
+      if (r.status !== 'cancelled') await rpc('cancel_invoice', { p_id: r.id, p_reason: 'Deleted by user' });
+      await rpc('delete_cancelled_invoice', { p_id: r.id });
+      toast(`${r.doc_no} deleted`); reload();
+    } catch (e) { toast(friendlyError(e), 'error'); }
+  };
   const delOne = async (r) => {
     if (!(await confirm({ title: `Delete ${r.doc_no} permanently?`, danger: true, confirmText: 'Delete permanently',
       message: 'This cancelled document and all its ledger / GST / stock entries will be removed for ever. This cannot be undone.' }))) return;
@@ -81,10 +96,10 @@ export default function DocList() {
           <option value="cancelled">Cancelled</option>
         </select>
         <select value={sortBy} onChange={(e) => changeSort(e.target.value)} title="Sort bills">
-          <option value="no_asc">Number: 001 to 999</option>
-          <option value="no_desc">Number: 999 to 001</option>
-          <option value="date_asc">Date: old to new</option>
-          <option value="date_desc">Date: new to old</option>
+          <option value="no_asc">Number: 001 → 999</option>
+          <option value="no_desc">Number: 999 → 001</option>
+          <option value="date_asc">Date: old → new</option>
+          <option value="date_desc">Date: new → old</option>
         </select>
         {isAdmin && cancelledCount > 0 && <button className="btn danger" onClick={delAll}>🗑 Delete cancelled ({cancelledCount})</button>}
         {canWrite && ['sale', 'purchase'].includes(type) && <Link className="btn" to={`/bill-upload?type=${type}`}>⬆ Upload bill (auto entry)</Link>}
@@ -157,6 +172,10 @@ export default function DocList() {
           <p className="muted">Cancelled bills are not counted. Click a month to open its bills.</p>
         </div>
       )}
+      {payFor && (
+        <PaymentForm direction={payDir} initial={{ party_id: payFor.party_id, amount: r2(num(payFor.grand_total) - num(payFor.paid_amount)), allocations: { [payFor.id]: r2(num(payFor.grand_total) - num(payFor.paid_amount)) } }}
+          onClose={() => setPayFor(null)} onSaved={() => { setPayFor(null); reload(); }} />
+      )}
       {loading ? <Loading /> : view === 'list' && (
         <div className="card">
           <DataTable title={meta.plural} subtitle={`${fmtDate(range.from)} to ${fmtDate(range.to)}`} rows={rows}
@@ -175,8 +194,12 @@ export default function DocList() {
                 { key: 'due_date', label: 'Due', type: 'date' },
               ] : []),
               { key: 'status', label: 'Status', value: (r) => r.status, render: (r) => <Badge status={r.status} /> },
-              ...(isAdmin && cancelledCount ? [{ key: 'del', label: '', export: false, sortable: false,
-                render: (r) => r.status === 'cancelled' && <button className="btn tiny danger" onClick={(e) => { e.stopPropagation(); delOne(r); }}>Delete</button> }] : []),
+              ...(canPay ? [{ key: 'pay', label: '', export: false, sortable: false,
+                render: (r) => !['cancelled', 'paid'].includes(r.status) && num(r.grand_total) - num(r.paid_amount) > 0.009
+                  && <button className="btn tiny primary" onClick={(e) => { e.stopPropagation(); setPayFor(r); }}>{payDir === 'in' ? 'Payment In' : 'Payment Out'}</button> }] : []),
+              ...((isAdmin && (cancelledCount || type === 'sale')) ? [{ key: 'del', label: '', export: false, sortable: false,
+                render: (r) => (r.status === 'cancelled' || type === 'sale')
+                  && <button className="btn tiny danger" onClick={(e) => { e.stopPropagation(); if (type === 'sale') delSale(r); else delOne(r); }}>Delete</button> }] : []),
             ]} />
         </div>
       )}

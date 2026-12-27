@@ -26,6 +26,15 @@ export function PaymentForm({ direction, initial = {}, onClose, onSaved, lockAmo
     mode: initial.mode || 'neft', reference_no: initial.reference_no || '', cheque_no: '', cheque_date: '', amount: initial.amount ?? '', notes: initial.notes || '',
   });
   const [alloc, setAlloc] = useState(initial.allocations || {});
+  const [autoMark, setAutoMark] = useState(true);
+  const toggleFull = (d, on) => {
+    const bal = r2(num(d.grand_total) - num(d.paid_amount));
+    const next = { ...alloc };
+    if (on) next[d.id] = bal; else delete next[d.id];
+    setAlloc(next);
+    const tot = r2(Object.values(next).reduce((a, v) => a + num(v), 0));
+    if (on && num(f.amount) < tot) set('amount', tot);
+  };
   const set = (k, v) => setF((s) => ({ ...s, [k]: v }));
 
   useEffect(() => {
@@ -64,6 +73,7 @@ export function PaymentForm({ direction, initial = {}, onClose, onSaved, lockAmo
         mode: acc?.subtype === 'cash' ? 'cash' : f.mode, reference_no: f.reference_no, cheque_no: f.cheque_no, cheque_date: f.cheque_date || null,
         amount: num(f.amount), notes: f.notes, bank_line_id: initial.bank_line_id || null, allow_duplicate_ref: allowDup,
         allocations: Object.entries(alloc).filter(([, v]) => num(v) > 0).map(([invoice_id, amount]) => ({ invoice_id, amount: num(amount) })),
+        auto_allocate: autoMark && allocated === 0,
       } });
       if (files.length) {
         try { await uploadFiles(files, { category: direction === 'in' ? 'payment_receipt' : 'payment_proof', entityType: 'payment', entityId: res.id, partyId: f.party_id }); }
@@ -103,11 +113,11 @@ export function PaymentForm({ direction, initial = {}, onClose, onSaved, lockAmo
           <div className="card-head"><h3>Adjust against pending bills</h3>{docs.length > 0 && <button className="btn small" onClick={autoAllocate}>Auto adjust (oldest first)</button>}</div>
           {docs.length === 0 ? <div className="muted">No pending bills — full amount will be saved as advance / on-account.</div> : (
             <table className="table">
-              <thead><tr><th>Document</th><th>Date</th><th>Due</th><th className="r">Total</th><th className="r">Balance</th><th className="r">Adjust now</th></tr></thead>
+              <thead><tr><th>Paid in full</th><th>Document</th><th>Date</th><th>Due</th><th className="r">Total</th><th className="r">Balance</th><th className="r">Adjust now</th></tr></thead>
               <tbody>{docs.map((d) => {
                 const bal = r2(num(d.grand_total) - num(d.paid_amount));
                 return (
-                  <tr key={d.id}><td>{DOC_TYPES[d.doc_type].label} {d.doc_no}</td><td>{fmtDate(d.doc_date)}</td><td>{fmtDate(d.due_date)}</td>
+                  <tr key={d.id}><td><input type="checkbox" checked={r2(num(alloc[d.id])) >= bal && bal > 0} onChange={(e) => toggleFull(d, e.target.checked)} /></td><td>{DOC_TYPES[d.doc_type].label} {d.doc_no}</td><td>{fmtDate(d.doc_date)}</td><td>{fmtDate(d.due_date)}</td>
                     <td className="r">{inr(d.grand_total)}</td><td className="r">{inr(bal)}</td>
                     <td className="r"><input className="w100 r" type="number" step="0.01" min="0" max={bal} value={alloc[d.id] ?? ''}
                       onChange={(e) => setAlloc({ ...alloc, [d.id]: e.target.value })} />
@@ -116,6 +126,7 @@ export function PaymentForm({ direction, initial = {}, onClose, onSaved, lockAmo
               })}</tbody>
             </table>
           )}
+          {docs.length > 0 && <label className="check"><input type="checkbox" checked={autoMark} onChange={(e) => setAutoMark(e.target.checked)} /> If no bill is ticked, adjust this payment against the oldest pending bills automatically (bill status becomes Paid / Partly paid)</label>}
           <div className="alloc-summary">Adjusted: <b>₹ {inr(allocated)}</b> &nbsp; | &nbsp; Advance / on-account: <b className={advance < 0 ? 'neg' : ''}>₹ {inr(advance)}</b></div>
         </div>
       )}

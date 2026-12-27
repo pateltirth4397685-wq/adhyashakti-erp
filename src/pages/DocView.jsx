@@ -76,6 +76,15 @@ export default function DocView() {
     if (!(await confirm({ message: `Delete ${inv.doc_no} permanently?`, danger: true, confirmText: 'Delete' }))) return;
     try { await rpc('delete_document', { p_id: id }); toast('Deleted'); nav(`/docs/${type}`); } catch (e) { toast(friendlyError(e), 'error'); }
   };
+  const delSaleNow = async () => {
+    if (!(await confirm({ title: `Delete ${inv.doc_no} permanently?`, danger: true, confirmText: 'Delete invoice',
+      message: 'This sale invoice and all its ledger / GST / stock entries will be removed for ever. Payments linked to it stay saved as advance (on-account) for the party. This cannot be undone.' }))) return;
+    try {
+      await rpc('cancel_invoice', { p_id: id, p_reason: 'Deleted by user' });
+      await rpc('delete_cancelled_invoice', { p_id: id });
+      toast(`${inv.doc_no} deleted`); nav(`/docs/${type}`);
+    } catch (e) { toast(friendlyError(e), 'error'); }
+  };
   const delPermanent = async () => {
     if (!(await confirm({ title: `Delete ${inv.doc_no} permanently?`, danger: true, confirmText: 'Delete permanently',
       message: 'This cancelled document and all its ledger / GST / stock entries will be removed for ever. This cannot be undone.' }))) return;
@@ -115,6 +124,7 @@ export default function DocView() {
           {inv.status !== 'delivered' && <button className="btn" onClick={() => setStatus('delivered')}>Mark Delivered</button>}
         </>}
         {canWrite && !cancelled && <button className="btn danger" onClick={cancel}>Cancel</button>}
+        {isAdmin && type === 'sale' && !cancelled && <button className="btn danger" onClick={delSaleNow}>Delete invoice</button>}
         {canWrite && !meta.accounting && <button className="btn danger" onClick={del}>Delete</button>}
         {isAdmin && meta.accounting && cancelled && <button className="btn danger" onClick={delPermanent}>🗑 Delete permanently</button>}
       </PageHeader>

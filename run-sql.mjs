@@ -1,4 +1,4 @@
-﻿import pg from 'pg';
+import pg from 'pg';
 import fs from 'fs';
 import readline from 'readline/promises';
 const REF = 'aqzjdwjebqpfgomjezqn';

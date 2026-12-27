@@ -288,4 +288,91 @@ await db.query(`update voucher_sequences set last_no = 10 where kind='sale' and 
 const nxt = await rpc('save_invoice', { client_request_id: crypto.randomUUID(), doc_type: 'sale', doc_date: '2026-12-21', party_id: abc.id, lines: [{ description: 'New', qty: 1, rate: 10, gst_rate: 18 }] });
 ok(nxt.doc_no === 'AAT/INV/2026/012', 'auto numbering skips the imported 011: ' + nxt.doc_no);
 t = await tb(); ok(n(t.d) === n(t.c), 'books balance after imports');
+
+// ---------- 13: salary from bank as JV ----------
+await db.exec(fs.readFileSync(dir + '13_bank_salary_jv.sql', 'utf8'));
+{
+  const impS = await rpc('import_bank_lines', { account_id: bank, file_name: 'sal.xlsx', lines: [
+    { txn_date: '2026-09-01', description: 'NEFT-SALARY-RAMESH PATEL', debit: 15000, balance: 9 } ] });
+  const lid = (await one(`select id from bank_statement_lines where statement_id=$1`, [impS.statement_id])).id;
+  const r = await rpc('post_bank_lines', { items: [{ line_id: lid, action: 'journal', paid_to: 'RAMESH PATEL' }] });
+  const jv = await one(`select m.voucher_no, m.total, (select sum(debit) from journal_lines jl join accounts a on a.id=jl.account_id join expense_categories c on c.account_id=a.id where jl.entry_id=m.journal_id and lower(c.name)='salary') sal,
+    (select sum(credit) from journal_lines jl where jl.entry_id=m.journal_id and jl.account_id=$2) bk, (select status||'/'||matched_type from bank_statement_lines where id=$1) st
+    from manual_journals m where m.id = (select matched_id from bank_statement_lines where id=$1)`, [lid, bank]);
+  ok(r.posted === 1 && jv && Number(jv.total) === 15000 && Number(jv.sal) === 15000 && Number(jv.bk) === 15000 && jv.st === 'matched/journal', 'salary bank line posted as JV Dr Salary / Cr Bank ' + JSON.stringify(jv));
+  t = await tb(); ok(n(t.d) === n(t.c), 'books balance after salary JV');
+}
+
+// ---------- delete only Payment Out ----------
+{
+  const before = await one(`select (select count(*) from payments where direction='in') pin, (select count(*) from payments where direction='out') pout`);
+  await db.exec(fs.readFileSync(dir + 'RESET_delete_payment_out.sql', 'utf8'));
+  const after = await one(`select (select count(*) from payments where direction='in') pin, (select count(*) from payments where direction='out') pout,
+    (select count(*) from invoices i where i.doc_type in ('sale','purchase') and i.status <> 'cancelled' and i.paid_amount <> coalesce((select sum(amount) from allocations a where a.invoice_id=i.id),0)) badpaid`);
+  ok(Number(before.pout) > 0 && Number(after.pout) === 0 && after.pin == before.pin && Number(after.badpaid) === 0, 'only Payment Out deleted ' + JSON.stringify({ before, after }));
+  t = await tb(); ok(n(t.d) === n(t.c), 'books balance after Payment Out delete');
+}
+
+// ---------- delete all payments ----------
+{
+  const before = await one(`select (select count(*) from payments) p, (select count(*) from invoices where status in ('paid','partial')) paid, (select count(*) from expenses) e`);
+  await db.exec(fs.readFileSync(dir + 'RESET_delete_payments.sql', 'utf8'));
+  const after = await one(`select (select count(*) from payments) p, (select count(*) from allocations where source_type='payment') al, (select count(*) from expenses) e,
+    (select count(*) from invoices i where i.doc_type in ('sale','purchase') and i.status <> 'cancelled' and i.paid_amount <> coalesce((select sum(amount) from allocations a where a.invoice_id=i.id),0)) badpaid,
+    (select count(*) from journal_entries where source_type in ('payment_in','payment_out')) je`);
+  ok(Number(before.p) > 0 && Number(after.p) === 0 && Number(after.al) === 0 && Number(after.badpaid) === 0 && Number(after.je) === 0 && after.e == before.e, 'all payments deleted, bills reopened ' + JSON.stringify(after));
+  t = await tb(); ok(n(t.d) === n(t.c), 'books balance after payments delete');
+}
+
+// ---------- delete only bank statement uploads ----------
+{
+  const before = await one(`select (select count(*) from payments) p, (select count(*) from expenses) e, (select count(*) from bank_statement_lines) bl`);
+  await db.exec(fs.readFileSync(dir + 'RESET_delete_bank_statements.sql', 'utf8'));
+  const after = await one(`select (select count(*) from payments) p, (select count(*) from expenses) e, (select count(*) from bank_statement_lines) bl, (select count(*) from bank_statements) bs,
+    (select count(*) from payments where bank_line_id is not null) linked`);
+  ok(Number(before.bl) > 0 && Number(after.bl) === 0 && Number(after.bs) === 0 && after.p == before.p && after.e == before.e && Number(after.linked) === 0, 'bank statements deleted, entries kept ' + JSON.stringify(after));
+  t = await tb(); ok(n(t.d) === n(t.c), 'books balance after bank statement delete');
+}
+
+// ---------- delete only sale invoices ----------
+{
+  const before = await one(`select (select count(*) from invoices where doc_type='purchase') pu, (select count(*) from payments) p, (select count(*) from parties) pa`);
+  await db.exec(fs.readFileSync(dir + 'RESET_delete_sale_invoices.sql', 'utf8'));
+  const after = await one(`select (select count(*) from invoices where doc_type='sale') s, (select count(*) from invoices where doc_type='purchase') pu, (select count(*) from payments) p, (select count(*) from parties) pa,
+    (select count(*) from payments where allocated_amount > amount or allocated_amount <> coalesce((select sum(amount) from allocations a where a.source_type='payment' and a.source_id=payments.id),0)) badalloc`);
+  ok(Number(after.s) === 0 && after.pu == before.pu && after.p == before.p && after.pa == before.pa && Number(after.badalloc) === 0, 'sale-only delete keeps purchases/payments/parties ' + JSON.stringify(after));
+  t = await tb(); ok(n(t.d) === n(t.c), 'books balance after sale-only delete');
+}
+
+// ---------- delete entries, keep parties ----------
+{
+  const b = await one(`select (select count(*) from parties) pa, (select count(*) from items) it, (select count(*) from journal_entries where source_type in ('opening','opening_stock')) op`);
+  const sqlK = fs.readFileSync(dir + 'RESET_delete_entries_keep_parties.sql', 'utf8');
+  await db.exec(sqlK);
+  const a = await one(`select (select count(*) from invoices) i, (select count(*) from payments) p, (select count(*) from expenses) e, (select count(*) from bank_statement_lines) bl,
+    (select count(*) from parties) pa, (select count(*) from items) it, (select count(*) from journal_entries where source_type in ('opening','opening_stock')) op, (select count(*) from journal_entries) je`);
+  ok(+a.i === 0 && +a.p === 0 && +a.e === 0 && +a.bl === 0 && a.pa == b.pa && a.it == b.it && a.op == b.op && a.je == b.op, 'entries deleted, parties/items/openings kept ' + JSON.stringify(a));
+  t = await tb(); ok(n(t.d) === n(t.c), 'books balance after entries-only delete');
+}
+
+// ---------- UPDATE_functions.sql is safe to re-run ----------
+{
+  const u = fs.readFileSync(dir + 'UPDATE_functions.sql', 'utf8');
+  await db.exec(u); await db.exec(u);
+  ok(true, 'UPDATE_functions.sql runs twice without error');
+}
+
+// ---------- RESET script ----------
+const bankBal = (await one(`select closing from account_balances('2026-04-01','2027-03-31') where account_id=$1`, [bank])).closing;
+await db.exec(fs.readFileSync(dir + 'RESET_delete_all_entries.sql', 'utf8'));
+const left = await one(`select (select count(*) from invoices) i, (select count(*) from payments) p, (select count(*) from expenses) e, (select count(*) from parties) pa,
+  (select count(*) from items) it, (select count(*) from stock_movements) sm, (select count(*) from bank_statement_lines) bl, (select count(*) from journal_entries where source_type<>'opening') je`);
+ok(Object.values(left).every((v) => Number(v) === 0), 'reset removed all entries, parties and items ' + JSON.stringify(left));
+const keepBank = await one(`select closing from account_balances('2026-04-01','2027-03-31') where account_id=$1`, [bank]);
+ok(Number(keepBank.closing) === 100000, `bank account kept with only its opening balance (${keepBank.closing}, was ${bankBal})`);
+t = await tb(); ok(n(t.d) === n(t.c), 'books balance after reset');
+ok((await one(`select count(*) c from profiles`)).c == 2 && (await one(`select count(*) c from expense_categories`)).c >= 14, 'users and categories kept');
+const np = (await one(`insert into parties (party_type,name) values ('customer','Fresh Customer') returning id`)).id;
+const fresh = await rpc('save_invoice', { client_request_id: crypto.randomUUID(), doc_type: 'sale', doc_date: '2026-12-19', party_id: np, lines: [{ description: 'First', qty: 1, rate: 100, gst_rate: 18 }] });
+ok(fresh.doc_no === 'AAT/INV/2026/001', 'numbering restarts at ' + fresh.doc_no);
 console.log(process.exitCode ? 'SOME TESTS FAILED' : 'ALL TESTS PASSED');

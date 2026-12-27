@@ -1,3 +1,6 @@
+-- Deletes ALL Payment Out entries only (Payment In is kept), with their ledger entries.
+-- Purchase bills paid by them go back to Unpaid / Partly paid.
+-- Bank statement lines that were linked to these payments become "unmatched" again.
 begin;
 create temp table _del_pay on commit drop as select id from payments where direction = 'out';
 create temp table _touch_inv on commit drop as

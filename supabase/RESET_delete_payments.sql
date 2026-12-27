@@ -1,3 +1,6 @@
+-- Deletes ALL Payment In and Payment Out entries (with their ledger entries).
+-- Sale / purchase bills go back to Unpaid / Partly paid. Parties, bills, expenses and settings are kept.
+-- Bank statement lines that were linked to these payments become "unmatched" again.
 begin;
 create temp table _del_pay on commit drop as select id from payments;
 create temp table _touch_inv on commit drop as

@@ -1,4 +1,4 @@
-﻿// Tally Prime style GST invoice (sales / purchase / credit note / debit note)
+// Tally Prime style GST invoice (sales / purchase / credit note / debit note)
 import { jsPDF } from 'jspdf';
 import { amountInWords, inr, num, qty as fq, stateName } from './format';
 import { appContext } from './exporters';

@@ -1,3 +1,7 @@
+-- Deletes ALL Sale Invoices (with their ledger, GST and stock entries).
+-- Parties, items, purchases, payments, expenses and settings are kept.
+-- Payments that were adjusted against these invoices stay saved as advance (on-account).
+-- Numbering of sale invoices restarts at AAT/INV/2026/001.
 begin;
 create temp table _del_sale on commit drop as select id from invoices where doc_type = 'sale';
 update payments p set allocated_amount = greatest(0, p.allocated_amount - x.amt), updated_at = now()
