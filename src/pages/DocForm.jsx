@@ -34,6 +34,34 @@ export default function DocForm() {
   });
   const [lines, setLines] = useState([blankLine()]);
   const set = (k, v) => setH((s) => ({ ...s, [k]: v }));
+  const plainNew = !id && !sp.get('from') && !sp.get('challan') && !sp.get('against') && !sp.get('service');
+  const draftKey = 'aat_draft_' + type;
+  const [draftOn, setDraftOn] = useState(false);
+  const [draftMsg, setDraftMsg] = useState(false);
+  useEffect(() => { // restore an unsaved draft
+    if (!plainNew) { setDraftOn(false); return; }
+    try {
+      const d = JSON.parse(localStorage.getItem(draftKey) || 'null');
+      if (d && d.h && Array.isArray(d.lines)) {
+        setH((s) => ({ ...s, ...d.h }));
+        setLines(d.lines.length ? d.lines.map((l) => ({ ...l, key: newId() })) : [blankLine()]);
+        if (d.docNo) { setDocNo(d.docNo); setNoTouched(true); }
+        setDraftMsg(true);
+      }
+    } catch { /* ignore */ }
+    setDraftOn(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, id]);
+  useEffect(() => { // save the draft on every change
+    if (!plainNew || !draftOn) return;
+    const used = h.party_id || lines.some((l) => l.description || l.item_id || num(l.rate));
+    try { if (used) localStorage.setItem(draftKey, JSON.stringify({ h, lines, docNo: noTouched ? docNo : '' })); } catch { /* ignore */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [h, lines, docNo, draftOn]);
+  const discardDraft = () => {
+    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+    window.location.reload();
+  };
 
   // load existing / source document
   useEffect(() => {
@@ -148,6 +176,7 @@ export default function DocForm() {
         catch (e) { toast('Saved, but file upload failed: ' + friendlyError(e), 'error'); }
       }
       if (sp.get('service')) await rpc('link_service_invoice', { p_report: sp.get('service'), p_invoice: res.id });
+      try { if (plainNew) localStorage.removeItem(draftKey); } catch { /* ignore */ }
       toast(`${meta.label} ${res.doc_no} ${id ? 'updated' : res.duplicate ? 'was already saved' : 'saved'}`);
       nav(`/docs/${type}/${res.id}`, { replace: true });
     } catch (e) { toast(friendlyError(e), 'error'); setBusy(false); }
@@ -155,6 +184,12 @@ export default function DocForm() {
 
   return (
     <div>
+      {draftMsg && plainNew && (
+        <div className="ok-box" style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <span>Your unsaved {meta.label} was restored. Finish it and press Save.</span>
+          <button type="button" className="btn small" onClick={discardDraft}>Discard draft</button>
+        </div>
+      )}
       <PageHeader title={`${id ? 'Edit' : 'New'} ${meta.label}`} sub={id ? 'Saving will re-post ledger, GST and stock entries' : (type === 'sale' ? 'Type the invoice number (or keep the suggested one)' : 'Number is assigned automatically on save')}>
         <button className="btn" onClick={() => nav(-1)}>Cancel</button>
         <button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : `Save ${meta.label}`}</button>

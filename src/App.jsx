@@ -88,16 +88,19 @@ function AuthGate() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    // token refresh / tab focus sends a new session object for the SAME user: keep the old one so nothing reloads
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession((prev) => (prev && s && prev.user?.id === s.user?.id ? prev : s)));
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  const uid = session?.user?.id;
   useEffect(() => {
     if (!session) { setProfile(null); return; }
     setProfile(undefined);
     supabase.from('profiles').select('*').eq('id', session.user.id).maybeSingle()
       .then(({ data }) => setProfile(data || { id: session.user.id, email: session.user.email, active: false }));
-  }, [session]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uid]);
 
   if (session === undefined || (session && profile === undefined)) return <div className="center-screen"><Loading /></div>;
   if (!session) return <Login />;
