@@ -100,6 +100,7 @@ export function BankAccountDetail() {
           <div className="stat red"><div className="stat-label">Statement lines not in books</div><div className="stat-sub">Credits ₹ {inr(rec.statement_credits_not_in_books)}</div><div className="stat-sub">Debits ₹ {inr(rec.statement_debits_not_in_books)}</div></div>
         </div>
       )}
+      <BankMonthly acc={acc} />
       <div className="card"><Ledger accountId={id} title={`${acc.subtype === 'cash' ? 'Cash Book' : 'Bank Book'} - ${acc.name}`} /></div>
     </div>
   );
@@ -170,6 +171,120 @@ export function Transfers() {
       )}
       {form && <TransferForm onClose={() => setForm(false)} onSaved={() => { setForm(false); reload(); }} />}
       <p className="muted">Dates shown {fmtDate(range.from)} – {fmtDate(range.to)}.</p>
+    </div>
+  );
+}
+
+// ---------- month-wise bank summary: opening / in / out / closing (books) vs bank statement ----------
+const MON_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monLabel = (k) => `${MON_NAMES[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
+const r2m = (v) => Math.round(Number(v || 0) * 100) / 100;
+// statement lines of one date can come in any order: opening = the "before" balance that is not another line's balance
+function chainEnds(lines) {
+  const before = lines.map((l) => r2m(Number(l.balance) - Number(l.credit) + Number(l.debit)));
+  const after = lines.map((l) => r2m(l.balance));
+  const open = before.find((b) => !after.includes(b)) ?? before[0];
+  const close = after.find((a) => !before.includes(a)) ?? after[after.length - 1];
+  return { open, close };
+}
+export function bankMonths(ledgerRows, stmtLines, fyFrom) {
+  const m = {};
+  const key = (d) => String(d).slice(0, 7);
+  let running = 0;
+  const opening = ledgerRows.find((r) => r.source_type === 'opening');
+  if (opening) running = r2m(opening.balance);
+  for (const r of ledgerRows) {
+    if (r.source_type === 'opening' && !r.entry_id) continue;
+    if (r.source_type === 'opening') { running = r2m(running + Number(r.debit || 0) - Number(r.credit || 0)); continue; } // opening balance entry
+    const k = key(r.entry_date);
+    m[k] = m[k] || { month: k, dr: 0, cr: 0, sIn: 0, sOut: 0, sOpen: null, sClose: null };
+    m[k].dr += Number(r.debit || 0); m[k].cr += Number(r.credit || 0);
+  }
+  const byDate = {};
+  for (const l of stmtLines) {
+    const k = key(l.txn_date);
+    m[k] = m[k] || { month: k, dr: 0, cr: 0, sIn: 0, sOut: 0, sOpen: null, sClose: null };
+    m[k].sIn += Number(l.credit || 0); m[k].sOut += Number(l.debit || 0);
+    (byDate[l.txn_date] = byDate[l.txn_date] || []).push(l);
+  }
+  const dates = Object.keys(byDate).sort();
+  for (const k of Object.keys(m)) {
+    const ds = dates.filter((d) => d.startsWith(k));
+    const withBal = (d) => byDate[d].filter((l) => l.balance !== null && l.balance !== undefined);
+    const first = ds.find((d) => withBal(d).length); const last = [...ds].reverse().find((d) => withBal(d).length);
+    if (first) m[k].sOpen = chainEnds(withBal(first)).open;
+    if (last) m[k].sClose = chainEnds(withBal(last)).close;
+  }
+  // every month from the start of the year up to the last entry / this month, even months with no entry
+  const startK = String(fyFrom).slice(0, 7);
+  const lastK = [new Date().toISOString().slice(0, 7), ...Object.keys(m)].sort().pop();
+  const endK = lastK < `${Number(startK.slice(0, 4)) + 1}-03` ? lastK : `${Number(startK.slice(0, 4)) + 1}-03`;
+  for (let y = Number(startK.slice(0, 4)), mo = Number(startK.slice(5, 7)); `${y}-${String(mo).padStart(2, '0')}` <= endK; mo === 12 ? (y += 1, mo = 1) : (mo += 1)) {
+    const k = `${y}-${String(mo).padStart(2, '0')}`;
+    m[k] = m[k] || { month: k, dr: 0, cr: 0, sIn: 0, sOut: 0, sOpen: null, sClose: null };
+  }
+  const months = Object.values(m).filter((x) => x.month >= startK && x.month <= endK).sort((a, b) => (a.month < b.month ? -1 : 1));
+  for (const x of months) {
+    x.open = r2m(running);
+    running = r2m(running + x.dr - x.cr);
+    x.close = running;
+    x.diff = x.sClose === null ? null : r2m(x.close - x.sClose);
+  }
+  return months;
+}
+
+function BankMonthly({ acc }) {
+  const { company, canWrite, reload: reloadMasters } = useMasters();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [range] = useDateRange('fy');
+  const { data, loading, error, reload } = useQuery(async () => {
+    const [led, stm] = await Promise.all([
+      rpc('account_ledger', { p_account: acc.id, p_from: range.from, p_to: range.to }),
+      qAll(() => supabase.from('bank_statement_lines').select('txn_date, debit, credit, balance').eq('account_id', acc.id).order('txn_date')),
+    ]);
+    return { months: bankMonths(led || [], stm || [], range.from), stm: stm || [] };
+  }, [acc.id, range.from, range.to, acc.opening_balance, acc.opening_dc]);
+  if (loading && !data) return <Loading />;
+  if (error) return <ErrorBox error={error} onRetry={reload} />;
+  const months = data?.months || [];
+  // opening balance as per the bank statement, on the books start date
+  const start = company?.books_start_date;
+  const firstDate = data?.stm.length ? data.stm[0].txn_date : null;
+  const stmOpen = firstDate ? chainEnds(data.stm.filter((l) => l.txn_date === firstDate && l.balance !== null)).open : null;
+  const bookOpen = acc.opening_dc === 'Cr' ? -Number(acc.opening_balance || 0) : Number(acc.opening_balance || 0);
+  const canAuto = canWrite && stmOpen !== null && start && firstDate >= start && firstDate.slice(0, 7) === String(start).slice(0, 7) && r2m(stmOpen) !== r2m(bookOpen);
+  const setOpening = async () => {
+    if (!(await confirm({ title: 'Set opening balance from bank statement?', confirmText: 'Set opening balance',
+      message: `Opening balance of ${acc.name} on ${fmtDate(start)} will be set to Rs ${inr(Math.abs(stmOpen))} ${stmOpen < 0 ? 'Cr (overdraft)' : 'Dr'}, as per the first statement line of ${fmtDate(firstDate)}.` }))) return;
+    try {
+      await q(supabase.from('accounts').update({ opening_balance: Math.abs(stmOpen), opening_dc: stmOpen < 0 ? 'Cr' : 'Dr' }).eq('id', acc.id));
+      await reloadMasters(); toast('Opening balance set from bank statement'); reload();
+    } catch (e) { toast(friendlyError(e), 'error'); }
+  };
+  return (
+    <div className="card">
+      <div className="card-head">
+        <h3>Month-wise balance (opening and closing every month)</h3>
+        {canAuto && <button className="btn small primary" onClick={setOpening}>Set opening balance from statement: Rs {inr(Math.abs(stmOpen))}</button>}
+      </div>
+      <p className="muted">Each month starts with the previous month's closing balance automatically. Statement columns come from the uploaded bank statement; Difference should be 0.00 when every line is entered.</p>
+      {months.length === 0 ? <div className="empty">No entries yet.</div> : (
+        <div className="dt-wrap"><table className="table">
+          <thead><tr><th>Month</th><th className="r">Opening</th><th className="r">Money in</th><th className="r">Money out</th><th className="r">Closing</th>
+            <th className="r">Statement opening</th><th className="r">Statement closing</th><th className="r">Difference</th></tr></thead>
+          <tbody>
+            {months.map((x) => (
+              <tr key={x.month}>
+                <td><b>{monLabel(x.month)}</b></td>
+                <td className="r">{drcr(x.open)}</td><td className="r pos">{inr(x.dr)}</td><td className="r neg">{inr(x.cr)}</td><td className="r"><b>{drcr(x.close)}</b></td>
+                <td className="r">{x.sOpen === null ? '-' : inr(x.sOpen)}</td><td className="r">{x.sClose === null ? '-' : inr(x.sClose)}</td>
+                <td className={'r ' + (x.diff ? 'neg' : 'pos')}>{x.diff === null ? '-' : inr(x.diff)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      )}
     </div>
   );
 }
