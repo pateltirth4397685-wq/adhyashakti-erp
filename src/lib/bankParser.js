@@ -306,7 +306,7 @@ export function suggestFor(line, ctx) {
     }
   }
   const d = String(line.description || '').toUpperCase();
-  if (!isCredit && /CHRG|CHARGE|COMMISSION|\bFEE|SMS ALERT|GST ON|MIN BAL|AMC|DEBIT CARD|PROCESSING/.test(d)) {
+  if (!isCredit && Number(line.debit || 0) <= 5000 && /CHRG|CHARGE|COMMISSION|\bFEE|SMS ALERT|GST ON|MIN BAL|AMC|PROCESSING/.test(d)) {
     out.push({ kind: 'expense', category: 'Bank Charges', score: 60, label: 'Bank charges expense' });
   }
   if (/ATM|CASH WDL|CASH WITHDRAWAL|SELF|CASH DEP|BY CASH/.test(d)) {

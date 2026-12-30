@@ -52,6 +52,7 @@ const MAIN = [
   ['/banking', 'bank', 'Bank Account'],
   ['/payments/in', 'payin', 'Payment In'],
   ['/payments/out', 'payin', 'Payment Out'],
+  ['/reports/profit-loss', 'report', 'Profit & Loss'],
 ];
 const MORE = [
   ['Auto entry', [['/bill-upload', 'upload', 'Upload Bill (auto entry)'], ['/bank-import', 'statement', 'Bank Statement Upload']]],
@@ -66,7 +67,7 @@ export default function Layout() {
   const [more, setMore] = useState(() => { try { return localStorage.getItem('aat_menu_more') !== '0'; } catch { return true; } });
   const loc = useLocation();
   const isOn = (to) => (to === '/' ? loc.pathname === '/' : loc.pathname === to || loc.pathname.startsWith(to + '/'))
-    && !(to === '/reports' && loc.pathname.startsWith('/reports/gstr'));
+    && !(to === '/reports' && (loc.pathname.startsWith('/reports/gstr') || loc.pathname === '/reports/profit-loss'));
   const link = ([to, icon, label]) => (
     <NavLink key={to} to={to} end={to === '/'} className={() => (isOn(to) ? 'active' : '')}>
       <span className="ni"><Icon name={icon} /></span><span>{label}</span>

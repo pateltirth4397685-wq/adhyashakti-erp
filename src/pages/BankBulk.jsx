@@ -39,6 +39,7 @@ export function nameFromNarration(desc) {
 export const EXPENSE_LIMIT = 100000;
 const COMPANY_RE = /\b(PVT|PRIVATE|LTD|LIMITED|LLP|INC|INDUSTRIES|INDUSTRY|ENTERPRISES?|ENGINEERING|ENGINEERS|TRADERS|TRADING|CORPORATION|CORP|COMPANY|TECHNOLOGY|TECHNOLOGIES|WORKS|MILLS|AGENC(Y|IES)|SOLUTIONS|SYSTEMS|INTERNATIONAL|EXPORTS?|IMPORTS?|PRODUCTS|COMPRESSORS?|MOTORS|STEELS?|PLAST|POLYMERS?|CHEMICALS?|PHARMA|TEXTILES?|SPINNING|ELECTRICALS?|HARDWARE|INFRA|AUTOMATION|MACHINERY|MACHINES|EQUIPMENTS?|MANUFACTURING|FABRICATORS?|PNEUMATICS?|HYDRAULICS?|BEARINGS?|TOOLS)\b/;
 const KEEP_EXP = ['Petrol', 'Diesel', 'Electricity', 'Telephone', 'Bank Charges'];
+export const BIG_PAYMENT = 25000;
 const SALARY_RE = /\bSALARY\b|\bSALARIES\b|\bSAL\b|\bWAGES?\b|\bSTIPEND\b/;
 function planDebit(l, options, parties, categories) {
   const top = options[0];
@@ -52,7 +53,9 @@ function planDebit(l, options, parties, categories) {
   // only suppliers (purchase-bill parties) get a Payment Out; everybody else is an expense
   const known = parties.filter((p) => p.party_type !== 'customer').map((p) => ({ p, s: partyNameScore(l.description, p.name) })).filter((x) => x.s >= 0.6).sort((a, b) => b.s - a.s)[0];
   if (known) return { action: 'payment_out', party_id: known.p.id };
-  // not one of your parties -> straight to expense, no questions (any amount)
+  // not one of your parties: above Rs 25,000 it is a supplier payment (goes against purchase bills, not into profit & loss);
+  // small amounts are direct expenses
+  if (num(l.debit) > BIG_PAYMENT) return { action: 'payment_out', party_id: null, newParty: name || 'UNIDENTIFIED BANK PAYMENT' };
   return { action: 'expense', category_id: catId('Other Expenses'), paid_to: name || 'Bank payment' };
 }
 
@@ -150,7 +153,7 @@ export default function BankBulk({ account, setAccount, initialFlow = 'all' }) {
         const r = next[l.id];
         if (!r || !['payment_in', 'payment_out'].includes(r.action)) { if (r && isValid(r)) next[l.id] = { ...r, sel: true }; continue; }
         if (r.party_id) { next[l.id] = { ...r, sel: true }; continue; }
-        if (r.action === 'payment_out') { // money paid to someone who is not a party -> expense
+        if (r.action === 'payment_out' && !r.newParty) { // money paid to someone who is not a party -> expense
           const oc = categories.find((c) => c.name === 'Other Expenses');
           if (oc) next[l.id] = { ...r, action: 'expense', category_id: oc.id, paid_to: nameFromNarration(l.description) || 'Bank payment', sel: true };
           continue;
